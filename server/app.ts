@@ -3,7 +3,7 @@ import { rateLimit } from "express-rate-limit";
 import { z } from "zod";
 import type { Client } from "discord.js";
 import { WebSocket, WebSocketServer } from "ws";
-import { AppError, botIsReady, fetchMessages, isReadableByBot, isSnowflake, isSupportedChannel, listReadableChannels, sendMessage, toGuildSummary, toMessageDto } from "./discord";
+import { AppError, botIsReady, fetchMessages, isReadableByBot, isSnowflake, isSupportedChannel, listGuildMembers, listReadableChannels, searchGuildMentions, sendMessage, toGuildSummary, toMessageDto } from "./discord";
 import { clearSessionCookie, createSessionValue, isAuthenticatedCookie, passwordsMatch, sessionCookie } from "./auth";
 import type { RealtimeEvent } from "../shared/types";
 
@@ -132,6 +132,31 @@ export function createApp(client: Client | null, config: AppConfig) {
       const guild = client.guilds.cache.get(guildId);
       if (!guild) throw new AppError(404, "서버를 찾을 수 없습니다.");
       res.json({ channels: await listReadableChannels(guild) });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.get("/api/guilds/:guildId/members", requireAuth(config.sessionSecret), async (req, res, next) => {
+    try {
+      const guildId = routeSnowflake(req.params.guildId, "서버 ID");
+      if (!botIsReady(client)) throw new AppError(503, "봇이 아직 Discord에 연결되지 않았습니다.");
+      const guild = client.guilds.cache.get(guildId);
+      if (!guild) throw new AppError(404, "서버를 찾을 수 없습니다.");
+      res.json({ members: await listGuildMembers(guild) });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.get("/api/guilds/:guildId/mentions", requireAuth(config.sessionSecret), async (req, res, next) => {
+    try {
+      const guildId = routeSnowflake(req.params.guildId, "서버 ID");
+      const query = typeof req.query.q === "string" ? req.query.q.slice(0, 64) : "";
+      if (!botIsReady(client)) throw new AppError(503, "봇이 아직 Discord에 연결되지 않았습니다.");
+      const guild = client.guilds.cache.get(guildId);
+      if (!guild) throw new AppError(404, "서버를 찾을 수 없습니다.");
+      res.json(await searchGuildMentions(guild, query));
     } catch (error) {
       next(error);
     }
@@ -286,4 +311,5 @@ export function createAppConfigFromEnv() {
     secureCookies: process.env.NODE_ENV === "production",
   } satisfies AppConfig;
 }
+
 
