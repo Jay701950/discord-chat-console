@@ -5,6 +5,25 @@ export interface GuildSummary {
   memberCount: number | null;
 }
 
+export interface MemberSummary {
+  id: string;
+  name: string;
+  displayName: string;
+  avatarUrl: string | null;
+  status: "online" | "idle" | "dnd" | "offline";
+}
+
+export interface RoleSummary {
+  id: string;
+  name: string;
+  color: number;
+}
+
+export interface MentionResults {
+  members: MemberSummary[];
+  roles: RoleSummary[];
+}
+
 export interface ChannelSummary {
   id: string;
   name: string;
@@ -50,3 +69,4 @@ export type RealtimeEvent =
   | { type: "message.update"; message: MessageDto }
   | { type: "message.delete"; channelId: string; messageId: string }
   | { type: "bot.status"; online: boolean };
+
