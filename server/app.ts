@@ -3,7 +3,7 @@ import { rateLimit } from "express-rate-limit";
 import { z } from "zod";
 import type { Client } from "discord.js";
 import { WebSocket, WebSocketServer } from "ws";
-import { AppError, botIsReady, fetchMessages, isReadableByBot, isSnowflake, isSupportedChannel, listGuildMembers, listReadableChannels, searchGuildMentions, sendMessage, toGuildSummary, toMessageDto } from "./discord";
+import { AppError, botIsReady, fetchMessages, isReadableByBot, isSnowflake, isSupportedChannel, listGuildMembers, listReadableChannels, searchGuildMentions, sendMessage, toGuildSummary, toMemberSummary, toMessageDto } from "./discord";
 import { clearSessionCookie, createSessionValue, isAuthenticatedCookie, passwordsMatch, sessionCookie } from "./auth";
 import type { RealtimeEvent } from "../shared/types";
 
@@ -294,6 +294,16 @@ export function attachRealtime(server: import("node:http").Server, client: Clien
       const channel = message.channel;
       if (!message.guildId || !isSupportedChannel(channel) || !isReadableByBot(channel)) return;
       broadcast({ type: "message.delete", channelId: message.channelId, messageId: message.id });
+    });
+    client.on("presenceUpdate", (_oldPresence, presence) => {
+      if (!presence.guild || !presence.member || presence.member.user.bot) return;
+      broadcast({ type: "member.update", guildId: presence.guild.id, member: toMemberSummary(presence.member) });
+    });
+    client.on("guildMemberAdd", (member) => {
+      if (!member.user.bot) broadcast({ type: "member.update", guildId: member.guild.id, member: toMemberSummary(member) });
+    });
+    client.on("guildMemberRemove", (member) => {
+      if (!member.user.bot) broadcast({ type: "member.delete", guildId: member.guild.id, memberId: member.id });
     });
   }
 
