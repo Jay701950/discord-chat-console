@@ -64,7 +64,7 @@ export function toGuildSummary(guild: Guild): GuildSummary {
   };
 }
 
-function toMemberSummary(member: GuildMember): MemberSummary {
+export function toMemberSummary(member: GuildMember): MemberSummary {
   const presenceStatus = member.presence?.status;
   return {
     id: member.id,
