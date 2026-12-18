@@ -318,6 +318,14 @@ function ChatDashboard({ onLogout }: { onLogout: () => void }) {
           }
           return;
         }
+        if (update.type === "member.update") {
+          if (update.guildId === activeGuildRef.current) setMembers((previous) => [...previous.filter((member) => member.id !== update.member.id), update.member].sort((a, b) => Number(b.status !== "offline") - Number(a.status !== "offline") || a.displayName.localeCompare(b.displayName, "ko")));
+          return;
+        }
+        if (update.type === "member.delete") {
+          if (update.guildId === activeGuildRef.current) setMembers((previous) => previous.filter((member) => member.id !== update.memberId));
+          return;
+        }
         if (update.message.channelId !== activeChannelRef.current) return;
         setMessages((previous) => upsertMessage(previous, update.message));
         if (!shouldStickToBottom.current) setShowScrollButton(true);
