@@ -68,5 +68,7 @@ export type RealtimeEvent =
   | { type: "message.create"; message: MessageDto }
   | { type: "message.update"; message: MessageDto }
   | { type: "message.delete"; channelId: string; messageId: string }
+  | { type: "member.update"; guildId: string; member: MemberSummary }
+  | { type: "member.delete"; guildId: string; memberId: string }
   | { type: "bot.status"; online: boolean };
 
