@@ -10,7 +10,7 @@ import {
   type Snowflake,
 } from "discord.js";
 import { channelAccess, isImageAttachment } from "./access";
-import type { ChannelSummary, GuildSummary, ImageAttachment, MessageDto } from "../shared/types";
+import type { ChannelSummary, GuildSummary, ImageAttachment, MemberSummary, MessageDto, RoleSummary } from "../shared/types";
 
 export const supportedChannelTypes = new Set<number>([
   ChannelType.GuildText,
@@ -37,7 +37,13 @@ export function isSupportedChannel(channel: Channel | null): channel is Extract<
 export function createDiscordClient(token: string | undefined): Client | null {
   if (!token) return null;
   const client = new Client({
-    intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent],
+    intents: [
+      GatewayIntentBits.Guilds,
+      GatewayIntentBits.GuildMembers,
+      GatewayIntentBits.GuildPresences,
+      GatewayIntentBits.GuildMessages,
+      GatewayIntentBits.MessageContent,
+    ],
   });
   void client.login(token).catch(() => {
     console.error("Discord 로그인에 실패했습니다. 봇 토큰과 Developer Portal 설정을 확인하세요.");
@@ -56,6 +62,52 @@ export function toGuildSummary(guild: Guild): GuildSummary {
     iconUrl: guild.iconURL({ size: 96 }),
     memberCount: guild.memberCount ?? null,
   };
+}
+
+function toMemberSummary(member: GuildMember): MemberSummary {
+  const presenceStatus = member.presence?.status;
+  return {
+    id: member.id,
+    name: member.user.username,
+    displayName: member.displayName,
+    avatarUrl: member.displayAvatarURL({ size: 64 }),
+    status: presenceStatus === "online" || presenceStatus === "idle" || presenceStatus === "dnd" ? presenceStatus : "offline",
+  };
+}
+
+export async function listGuildMembers(guild: Guild): Promise<MemberSummary[]> {
+  await guild.members.fetch({ withPresences: true });
+  return [...guild.members.cache.values()]
+    .filter((member) => !member.user.bot)
+    .map(toMemberSummary)
+    .sort((a, b) => statusRank(a.status) - statusRank(b.status) || a.displayName.localeCompare(b.displayName, "ko"));
+}
+
+export async function searchGuildMentions(guild: Guild, query: string): Promise<{ members: MemberSummary[]; roles: RoleSummary[] }> {
+  const normalized = query.trim().toLocaleLowerCase("ko");
+  let candidates = [...guild.members.cache.values()];
+  if (normalized) {
+    try {
+      const fetched = await guild.members.fetch({ query: normalized, limit: 25 });
+      candidates = [...new Map([...candidates, ...fetched.values()].map((member) => [member.id, member])).values()];
+    } catch {
+      // The member cache still gives useful suggestions if Discord search is temporarily unavailable.
+    }
+  }
+  const members = candidates
+    .filter((member) => !member.user.bot && (!normalized || `${member.displayName} ${member.user.username}`.toLocaleLowerCase("ko").includes(normalized)))
+    .slice(0, 12)
+    .map(toMemberSummary);
+  const roles = [...guild.roles.cache.values()]
+    .filter((role) => role.id !== guild.id && !role.managed && (!normalized || role.name.toLocaleLowerCase("ko").includes(normalized)))
+    .sort((a, b) => b.position - a.position)
+    .slice(0, 8)
+    .map((role): RoleSummary => ({ id: role.id, name: role.name, color: role.color }));
+  return { members, roles };
+}
+
+function statusRank(status: MemberSummary["status"]): number {
+  return status === "online" ? 0 : status === "idle" ? 1 : status === "dnd" ? 2 : 3;
 }
 
 function permissionsFor(channel: Extract<Channel, { type: ChannelType.GuildText | ChannelType.GuildAnnouncement }>, member: GuildMember) {
@@ -182,11 +234,14 @@ export async function sendMessage(
 ) {
   const { channel, canSend } = await getReadableChannel(client, guildId, channelId);
   if (!canSend) throw new AppError(403, "봇에 이 채널의 메시지 보내기 권한이 없습니다.");
-  const message = await channel.send({ content, allowedMentions: { parse: [] } });
+  const users = [...content.matchAll(/<@!?(\d{15,22})>/g)].map((match) => match[1]!);
+  const roles = [...content.matchAll(/<@&(\d{15,22})>/g)].map((match) => match[1]!);
+  const message = await channel.send({ content, allowedMentions: { users, roles, parse: [] } });
   return toMessageDto(message);
 }
 
 export function isSnowflake(value: string): boolean {
   return /^\d{15,22}$/.test(value);
 }
+
 
