@@ -120,6 +120,18 @@ button { color: inherit; }
 .status-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #777e88; }
 .status-dot.online { background: #3ba55c; box-shadow: 0 0 8px rgba(59,165,92,.42); }
 .status-dot.offline { background: #ed4245; }
+.members-toggle { display: grid; width: 32px; height: 32px; flex: 0 0 32px; place-items: center; border: 0; border-radius: 7px; color: #aeb3bd; background: transparent; cursor: pointer; }
+.members-toggle:hover, .members-toggle.active { color: #fff; background: #404249; }
+.members-panel { display: flex; width: 238px; flex: 0 0 238px; flex-direction: column; overflow: auto; padding: 15px 9px; background: #2b2d31; scrollbar-color: #1e1f22 transparent; scrollbar-width: thin; }
+.members-heading { padding: 0 8px 12px; border-bottom: 1px solid var(--line); color: #f0f1f3; font-size: 12px; font-weight: 700; }
+.member-group { margin-top: 16px; }
+.member-group h3 { margin: 0 0 7px; padding: 0 8px; color: #a4aab3; font-size: 9px; font-weight: 700; letter-spacing: .04em; }
+.member-row { display: flex; min-height: 37px; align-items: center; gap: 9px; padding: 4px 8px; border-radius: 6px; color: #c5c8ce; font-size: 11px; }
+.member-row:hover { background: rgba(255,255,255,.045); }
+.member-row img, .mention-menu img, .mention-avatar-fallback, .mention-role-icon { display: grid; width: 26px; height: 26px; flex: 0 0 26px; place-items: center; border-radius: 50%; object-fit: cover; color: #dddfff; background: #555da8; font-size: 12px; font-weight: 700; }
+.member-row span:nth-child(2) { overflow: hidden; flex: 1; text-overflow: ellipsis; white-space: nowrap; }
+.member-row .status-dot { width: 9px; height: 9px; margin-left: auto; }
+.members-empty { padding: 18px 8px; color: #9298a2; font-size: 10px; line-height: 1.6; }
 .mobile-back { display: none; place-items: center; border: 0; color: #c7c9ce; background: transparent; }
 .message-list { position: relative; display: flex; min-height: 0; flex: 1; flex-direction: column; overflow: auto; padding: 8px 0 16px; scroll-behavior: auto; scrollbar-color: #1f2024 transparent; scrollbar-width: thin; }
 .channel-welcome { padding: 28px 22px 7px; }
@@ -168,6 +180,13 @@ button { color: inherit; }
 
 .composer-wrap { padding: 0 20px 13px; }
 .composer { position: relative; display: flex; min-height: 48px; align-items: flex-end; gap: 10px; padding: 7px 9px 7px 10px; border: 1px solid rgba(255,255,255,.035); border-radius: 10px; background: var(--bg-input); }
+.mention-menu { position: absolute; z-index: 5; left: 9px; bottom: calc(100% + 8px); width: min(350px, calc(100vw - 110px)); max-height: 300px; overflow: auto; padding: 6px; border: 1px solid rgba(255,255,255,.08); border-radius: 9px; background: #232428; box-shadow: 0 12px 30px rgba(0,0,0,.38); }
+.mention-menu button { display: flex; width: 100%; min-height: 42px; align-items: center; gap: 9px; padding: 6px 8px; border: 0; border-radius: 6px; color: #e5e6e9; background: transparent; text-align: left; font-size: 11px; cursor: pointer; }
+.mention-menu button:hover { background: #3b3d45; }
+.mention-menu button > span:nth-of-type(1) { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 2px; }
+.mention-menu small { overflow: hidden; color: #9298a2; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+.mention-menu .status-dot { width: 8px; height: 8px; }
+.mention-role-icon { border-radius: 7px; background: #3a3c43; }
 .composer:focus-within { border-color: rgba(130,140,255,.45); box-shadow: 0 0 0 2px rgba(88,101,242,.1); }
 .composer-left { align-self: flex-start; padding-top: 1px; }
 .composer-avatar { width: 30px; height: 30px; flex-basis: 30px; color: #e8eaff; background: #5865f2; }
@@ -205,6 +224,7 @@ button { color: inherit; }
   .header-title span { display: none; }
   .header-status { font-size: 0; }
   .header-status .status-dot { width: 8px; height: 8px; }
+  .members-panel { position: absolute; z-index: 4; top: 54px; right: 0; bottom: 0; width: min(238px, calc(100vw - 60px)); box-shadow: -12px 0 25px rgba(0,0,0,.2); }
   .message-row { gap: 10px; }
   .channel-welcome { padding: 23px 16px 8px; }
   .channel-welcome h2 { font-size: 17px; }
@@ -212,3 +232,4 @@ button { color: inherit; }
   .message-avatar { width: 34px; height: 34px; }
   .login-card { padding: 34px 25px 29px; }
 }
+
