@@ -11,12 +11,13 @@ import {
   Send,
   RefreshCw,
   Server,
+  Users,
   ShieldCheck,
   Wifi,
   WifiOff,
   X,
 } from "lucide-react";
-import type { ChannelSummary, GuildSummary, MessageDto, RealtimeEvent } from "../../shared/types";
+import type { ChannelSummary, GuildSummary, MemberSummary, MessageDto, MentionResults, RealtimeEvent } from "../../shared/types";
 
 type AuthState = "checking" | "locked" | "open";
 
@@ -57,6 +58,25 @@ function imageHostAllowed(value: string): boolean {
     return url.protocol === "https:" && ["cdn.discordapp.com", "media.discordapp.net"].includes(url.hostname);
   } catch {
     return false;
+  }
+}
+
+function imagePreviewUrl(value: string, filename: string): string {
+  try {
+    const url = new URL(value);
+    if (url.hostname === "cdn.discordapp.com") url.hostname = "media.discordapp.net";
+    if (!/\.(gif|apng)$/i.test(filename)) {
+      url.searchParams.set("width", "960");
+      url.searchParams.set("height", "720");
+      url.searchParams.set("quality", "80");
+      url.searchParams.set("format", "webp");
+    } else {
+      url.searchParams.set("width", "960");
+      url.searchParams.set("height", "720");
+    }
+    return url.toString();
+  } catch {
+    return value;
   }
 }
 
@@ -166,6 +186,10 @@ function ChatDashboard({ onLogout }: { onLogout: () => void }) {
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [dashboardError, setDashboardError] = useState("");
+  const [members, setMembers] = useState<MemberSummary[]>([]);
+  const [showMembers, setShowMembers] = useState(false);
+  const [mentionResults, setMentionResults] = useState<MentionResults>({ members: [], roles: [] });
+  const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const [mobileChannelList, setMobileChannelList] = useState(true);
   const [showScrollButton, setShowScrollButton] = useState(false);
   const messageContainerRef = useRef<HTMLDivElement>(null);
@@ -222,6 +246,26 @@ function ChatDashboard({ onLogout }: { onLogout: () => void }) {
       .finally(() => active && setLoadingChannels(false));
     return () => { active = false; };
   }, [guildId]);
+
+  useEffect(() => {
+    if (!guildId) { setMembers([]); return; }
+    let active = true;
+    api<{ members: MemberSummary[] }>(`/api/guilds/${guildId}/members`)
+      .then(({ members: result }) => active && setMembers(result))
+      .catch(() => active && setMembers([]));
+    return () => { active = false; };
+  }, [guildId]);
+
+  useEffect(() => {
+    if (!guildId || mentionQuery === null) { setMentionResults({ members: [], roles: [] }); return; }
+    let active = true;
+    const timer = setTimeout(() => {
+      api<MentionResults>(`/api/guilds/${guildId}/mentions?q=${encodeURIComponent(mentionQuery)}`)
+        .then((result) => active && setMentionResults(result))
+        .catch(() => active && setMentionResults({ members: [], roles: [] }));
+    }, 140);
+    return () => { active = false; clearTimeout(timer); };
+  }, [guildId, mentionQuery]);
 
   useEffect(() => {
     if (!guildId || !channelId) {
@@ -360,6 +404,7 @@ function ChatDashboard({ onLogout }: { onLogout: () => void }) {
       });
       setMessages((previous) => upsertMessage(previous, result.message));
       setDraft("");
+      setMentionQuery(null);
       shouldStickToBottom.current = true;
     } catch (error) {
       setDashboardError(error instanceof Error ? error.message : "메시지를 보내지 못했습니다.");
@@ -369,10 +414,33 @@ function ChatDashboard({ onLogout }: { onLogout: () => void }) {
   };
 
   const onComposerKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (mentionQuery !== null && event.key === "Escape") { setMentionQuery(null); return; }
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
       void send();
     }
+  };
+
+  const updateDraft = (value: string) => {
+    setDraft(value.slice(0, 2000));
+    const cursor = (document.activeElement as HTMLTextAreaElement | null)?.selectionStart ?? value.length;
+    const beforeCursor = value.slice(0, cursor);
+    const match = beforeCursor.match(/(?:^|\s)@([^\s@]*)$/);
+    setMentionQuery(match ? match[1]! : null);
+  };
+
+  const insertMention = (kind: "member" | "role", id: string, label: string) => {
+    const input = document.querySelector<HTMLTextAreaElement>(".composer textarea");
+    const cursor = input?.selectionStart ?? draft.length;
+    const before = draft.slice(0, cursor);
+    const match = before.match(/(?:^|\s)@([^\s@]*)$/);
+    const start = match ? before.length - match[0].length + (match[0].startsWith(" ") ? 1 : 0) : cursor;
+    const token = kind === "member" ? `<@${id}>` : `<@&${id}>`;
+    const next = `${draft.slice(0, start)}${token} ${draft.slice(cursor)}`.slice(0, 2000);
+    setDraft(next);
+    setMentionQuery(null);
+    requestAnimationFrame(() => { input?.focus(); input?.setSelectionRange(start + token.length + 1, start + token.length + 1); });
+    void label;
   };
 
   const logout = async () => {
@@ -480,6 +548,7 @@ function ChatDashboard({ onLogout }: { onLogout: () => void }) {
             <span className={`status-dot ${botOnline ? "online" : "offline"}`} />
             <span>{botOnline ? "실시간 연결" : "다시 연결 중"}</span>
           </div>
+          <button className={`members-toggle ${showMembers ? "active" : ""}`} onClick={() => setShowMembers((value) => !value)} title="서버 멤버" aria-label="서버 멤버 목록"><Users size={17} /></button>
         </header>
 
         <div
@@ -551,11 +620,27 @@ function ChatDashboard({ onLogout }: { onLogout: () => void }) {
                 rows={1}
                 aria-label={`${currentChannel.name}에 메시지 보내기`}
                 value={draft}
-                onChange={(event) => setDraft(event.target.value.slice(0, 2000))}
+                onChange={(event) => updateDraft(event.target.value)}
                 onKeyDown={onComposerKeyDown}
                 placeholder={`# ${currentChannel.name}에 메시지 보내기`}
                 disabled={sending}
               />
+              {mentionQuery !== null && (mentionResults.members.length > 0 || mentionResults.roles.length > 0) && (
+                <div className="mention-menu" role="listbox" aria-label="멘션 대상">
+                  {mentionResults.members.map((member) => (
+                    <button key={`member-${member.id}`} type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => insertMention("member", member.id, member.displayName)}>
+                      {member.avatarUrl ? <img src={member.avatarUrl} alt="" /> : <span className="mention-avatar-fallback">{member.displayName.slice(0, 1)}</span>}
+                      <span>{member.displayName}<small>@{member.name}</small></span><i className={`status-dot ${member.status === "offline" ? "offline" : "online"}`} />
+                    </button>
+                  ))}
+                  {mentionResults.roles.map((role) => (
+                    <button key={`role-${role.id}`} type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => insertMention("role", role.id, role.name)}>
+                      <span className="mention-role-icon" style={{ color: role.color ? `#${role.color.toString(16).padStart(6, "0")}` : undefined }}>@</span>
+                      <span>{role.name}<small>역할 멘션</small></span>
+                    </button>
+                  ))}
+                </div>
+              )}
               <div className="composer-tools">
                 <span className="composer-limit">{draft.length > 1800 ? `${draft.length}/2000` : ""}</span>
                 <button type="submit" className={`send-button ${draft.trim() ? "ready" : ""}`} disabled={!draft.trim() || sending} aria-label="메시지 보내기">
@@ -568,6 +653,18 @@ function ChatDashboard({ onLogout }: { onLogout: () => void }) {
           <div className="composer-footnote"><span className={`status-dot ${botOnline ? "online" : "offline"}`} /> 메시지는 Discord 봇 계정으로 전송됩니다</div>
         </div>
       </section>
+      {showMembers && currentGuild && (
+        <aside className="members-panel">
+          <div className="members-heading">멤버 — {members.length}</div>
+          {(["online", "idle", "dnd", "offline"] as const).map((status) => {
+            const rows = members.filter((member) => member.status === status);
+            if (!rows.length) return null;
+            const title = status === "online" ? "온라인" : status === "idle" ? "자리 비움" : status === "dnd" ? "방해 금지" : "오프라인";
+            return <section className="member-group" key={status}><h3>{title} — {rows.length}</h3>{rows.map((member) => <div className="member-row" key={member.id}>{member.avatarUrl ? <img src={member.avatarUrl} alt="" /> : <span className="mention-avatar-fallback">{member.displayName.slice(0, 1)}</span>}<span>{member.displayName}</span><i className={`status-dot ${status === "offline" ? "offline" : "online"}`} /></div>)}</section>;
+          })}
+          {!members.length && <div className="members-empty">멤버 정보를 불러오지 못했어요. Developer Portal의 Server Members와 Presence Intent 설정을 확인해 주세요.</div>}
+        </aside>
+      )}
     </main>
   );
 }
@@ -594,7 +691,17 @@ function MessageRow({ message, grouped }: { message: MessageDto; grouped: boolea
           <div className="message-images">
             {message.images.map((image) => imageHostAllowed(image.url) && (
               <a key={image.id} href={image.url} target="_blank" rel="noreferrer" title={image.filename}>
-                <img src={image.url} alt={image.filename} loading="lazy" />
+                <img
+                  src={imagePreviewUrl(image.url, image.filename)}
+                  alt={image.filename}
+                  loading="lazy"
+                  decoding="async"
+                  width={image.width ?? undefined}
+                  height={image.height ?? undefined}
+                  onError={(event) => {
+                    if (event.currentTarget.src !== image.url) event.currentTarget.src = image.url;
+                  }}
+                />
               </a>
             ))}
           </div>
@@ -618,3 +725,4 @@ function mergeMessages(older: MessageDto[], current: MessageDto[]): MessageDto[]
   for (const message of [...older, ...current]) byId.set(message.id, message);
   return [...byId.values()].sort((a, b) => a.timestamp.localeCompare(b.timestamp));
 }
+
