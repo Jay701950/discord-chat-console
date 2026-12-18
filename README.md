@@ -39,7 +39,10 @@
 
 1. [Discord Developer Portal](https://discord.com/developers/applications)에서 **New Application**을 만들고 **Bot** 메뉴에서 봇을 추가합니다.
 2. 봇 토큰을 복사해 `.env`의 `DISCORD_BOT_TOKEN`에 저장합니다. 토큰을 공개 저장소나 채팅에 올리지 마세요. 노출되면 Developer Portal에서 재발급합니다.
-3. Bot 설정의 **Privileged Gateway Intents**에서 **Message Content Intent**를 켭니다. 이 앱은 메시지 내용과 이미지 첨부 정보를 표시하는 데 이 권한이 필요합니다.
+3. Bot 설정의 **Privileged Gateway Intents**에서 다음 세 항목을 켭니다.
+   - **Message Content Intent**: 메시지 내용과 이미지 첨부 표시
+   - **Server Members Intent**: 멤버 목록과 멘션 추천
+   - **Presence Intent**: 온라인·자리 비움·방해 금지·오프라인 표시
 4. **OAuth2 → URL Generator**에서 `bot` scope를 선택하고 다음 권한만 고릅니다.
    - View Channels
    - Read Message History
@@ -47,7 +50,7 @@
 5. 생성된 초대 URL을 열어 봇을 서버에 추가합니다. 서버 채널별 권한 덮어쓰기도 확인하세요. 관리자 권한은 필요하지 않습니다.
 6. 로컬에서 앱을 실행해 로그인하고, 왼쪽 서버 목록과 읽기 가능한 텍스트·공지 채널이 나타나는지 확인합니다.
 
-봇이 볼 수 있는 채널 목록에는 `View Channel`과 `Read Message History`가 모두 있는 채널만 표시됩니다. `Send Messages`가 없으면 해당 채널은 읽기 전용으로 표시됩니다. 사이트에서 보내는 메시지의 사용자 멘션은 기본적으로 호출되지 않도록 제한합니다.
+봇이 볼 수 있는 채널 목록에는 `View Channel`과 `Read Message History`가 모두 있는 채널만 표시됩니다. `Send Messages`가 없으면 해당 채널은 읽기 전용으로 표시됩니다. 사이트의 멘션 추천에서 선택한 사용자·역할만 호출되며 `@everyone`/`@here`는 허용하지 않습니다. 멤버 및 상태 인텐트를 켜면 봇이 서버 구성원과 접속 상태 정보를 받습니다.
 
 ## Render 무료 배포
 
@@ -70,11 +73,12 @@ Render 무료 웹 서비스는 수신 요청이 15분간 없으면 잠들 수 �
 
 - `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`: 공유 비밀번호와 보안 세션
 - `GET /api/guilds`, `GET /api/guilds/:guildId/channels`: 봇이 속한 서버와 읽을 수 있는 채널
+- `GET /api/guilds/:guildId/members`, `GET /api/guilds/:guildId/mentions?q=...`: 온라인 멤버 목록과 멘션 추천
 - `GET /api/guilds/:guildId/channels/:channelId/messages?before=<messageId>`: 최근 50개 또는 이전 메시지 50개
 - `POST /api/guilds/:guildId/channels/:channelId/messages`: 텍스트 전송 (최대 2,000자)
 - `/ws`: 로그인 쿠키와 요청 Origin을 확인하는 실시간 채널 업데이트 연결
 
-메시지 작성·수정·삭제 이벤트는 현재 선택된 채널에만 화면에 반영됩니다. 기록은 Discord에서 읽어오고 앱 데이터베이스에는 보관하지 않습니다. 첫 버전은 일반 텍스트와 공지 채널을 지원하며, 이미지 첨부 미리보기만 제공합니다. 파일 업로드, 음성 채널, 포럼/스레드 채널, 개인별 Discord 로그인은 포함하지 않습니다.
+메시지 작성·수정·삭제 이벤트는 현재 선택된 채널에만 화면에 반영됩니다. 기록은 Discord에서 읽어오고 앱 데이터베이스에는 보관하지 않습니다. 일반 텍스트와 공지 채널, 이미지 첨부 미리보기를 지원합니다. 파일 업로드, 음성 통화 브리지, 포럼/스레드 채널, 개인별 Discord 로그인은 포함하지 않습니다. 다른 봇의 버튼과 투표 응답은 Discord의 사용자 계정에서 발생하는 상호작용이라 봇 토큰으로 대신 클릭하거나 투표할 수 없습니다.
 
 ## 확인 방법
 
@@ -93,3 +97,4 @@ npm run build
 - 최근 메시지, 이전 50개 페이지, 이미지 미리보기, 사이트에서 보낸 메시지가 표시됩니다.
 - Discord 앱에서 보낸 새 메시지와 수정·삭제가 화면에 실시간 반영됩니다.
 - Render에서 잠든 서비스를 다시 연 뒤 봇이 재접속하고 최신 메시지를 읽어옵니다.
+
