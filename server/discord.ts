@@ -8,9 +8,10 @@ import {
   type GuildMember,
   type Message,
   type Snowflake,
+  type VoiceBasedChannel,
 } from "discord.js";
 import { channelAccess, isImageAttachment } from "./access";
-import type { ChannelSummary, GuildSummary, ImageAttachment, MemberSummary, MessageDto, RoleSummary } from "../shared/types";
+import type { ChannelSummary, GuildSummary, ImageAttachment, MemberSummary, MessageDto, RoleSummary, VoiceChannelSummary } from "../shared/types";
 
 export const supportedChannelTypes = new Set<number>([
   ChannelType.GuildText,
@@ -39,6 +40,7 @@ export function createDiscordClient(token: string | undefined): Client | null {
   const client = new Client({
     intents: [
       GatewayIntentBits.Guilds,
+      GatewayIntentBits.GuildVoiceStates,
       GatewayIntentBits.GuildMembers,
       GatewayIntentBits.GuildPresences,
       GatewayIntentBits.GuildMessages,
@@ -49,6 +51,19 @@ export function createDiscordClient(token: string | undefined): Client | null {
     console.error("Discord 로그인에 실패했습니다. 봇 토큰과 Developer Portal 설정을 확인하세요.");
   });
   return client;
+}
+
+export async function listVoiceChannels(guild: Guild): Promise<VoiceChannelSummary[]> {
+  const me = guild.members.me ?? await guild.members.fetchMe();
+  const fetched = await guild.channels.fetch();
+  return [...fetched.values()]
+    .filter((channel): channel is VoiceBasedChannel => channel?.type === ChannelType.GuildVoice || channel?.type === ChannelType.GuildStageVoice)
+    .filter((channel) => {
+      const permissions = channel.permissionsFor(me);
+      return Boolean(permissions?.has(PermissionFlagsBits.ViewChannel) && permissions.has(PermissionFlagsBits.Connect) && permissions.has(PermissionFlagsBits.Speak));
+    })
+    .sort((a, b) => (a.parent?.position ?? -1) - (b.parent?.position ?? -1) || a.position - b.position)
+    .map((channel) => ({ id: channel.id, name: channel.name, parentId: channel.parentId, parentName: channel.parent?.name ?? null, memberCount: channel.members.size }));
 }
 
 export function botIsReady(client: Client | null): client is Client {
