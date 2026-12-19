@@ -74,7 +74,7 @@ export function toGuildSummary(guild: Guild): GuildSummary {
   return {
     id: guild.id,
     name: guild.name,
-    iconUrl: guild.iconURL({ size: 96 }),
+    iconUrl: guild.iconURL({ size: 128 }),
     memberCount: guild.memberCount ?? null,
   };
 }
