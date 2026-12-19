@@ -1,0 +1,140 @@
+import { PassThrough } from "node:stream";
+import { ChannelType, PermissionFlagsBits, type Client, type VoiceChannel } from "discord.js";
+import {
+  AudioPlayerStatus,
+  EndBehaviorType,
+  VoiceConnectionStatus,
+  createAudioPlayer,
+  createAudioResource,
+  entersState,
+  joinVoiceChannel,
+  StreamType,
+  type AudioPlayer,
+  type AudioResource,
+  type VoiceConnection,
+} from "@discordjs/voice";
+import prism from "prism-media";
+import type WebSocket from "ws";
+
+const PCM_FRAME_BYTES = 960 * 2 * 2;
+
+export class VoiceBridge {
+  private connection: VoiceConnection | null = null;
+  private player: AudioPlayer | null = null;
+  private resource: AudioResource | null = null;
+  private microphone: PassThrough | null = null;
+  private guildId: string | null = null;
+  private channelId: string | null = null;
+  private readonly sockets = new Set<WebSocket>();
+  private readonly decoders = new Set<prism.opus.Decoder>();
+  private disconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
+  async join(client: Client | null, guildId: string, channelId: string, outputVolume: number): Promise<{ guildName: string; channelName: string }> {
+    if (!client?.isReady()) throw new Error("봇이 Discord에 연결되지 않았습니다.");
+    const guild = client.guilds.cache.get(guildId);
+    if (!guild) throw new Error("서버를 찾을 수 없습니다.");
+    const fetched = await guild.channels.fetch(channelId);
+    if (!fetched || fetched.type !== ChannelType.GuildVoice) throw new Error("음성 채널을 찾을 수 없습니다.");
+    const channel = fetched as VoiceChannel;
+    const botMember = guild.members.me ?? await guild.members.fetchMe();
+    const permissions = channel.permissionsFor(botMember);
+    if (!permissions?.has(PermissionFlagsBits.ViewChannel) || !permissions.has(PermissionFlagsBits.Connect) || !permissions.has(PermissionFlagsBits.Speak)) {
+      throw new Error("봇에 채널 보기, 연결, 말하기 권한이 필요합니다.");
+    }
+    await this.leave();
+    const connection = joinVoiceChannel({
+      channelId,
+      guildId,
+      adapterCreator: guild.voiceAdapterCreator,
+      selfDeaf: false,
+      selfMute: false,
+    });
+    this.connection = connection;
+    this.guildId = guildId;
+    this.channelId = channelId;
+    try {
+      await entersState(connection, VoiceConnectionStatus.Ready, 20_000);
+    } catch {
+      this.leave();
+      throw new Error("Discord 음성 채널에 연결하지 못했습니다. 봇 권한과 채널을 확인해 주세요.");
+    }
+
+    const microphone = new PassThrough({ highWaterMark: 64 * 1024 });
+    const player = createAudioPlayer();
+    const resource = createAudioResource(microphone, { inputType: StreamType.Raw, inlineVolume: true });
+    resource.volume?.setVolume(Math.min(1, Math.max(0, outputVolume)));
+    this.microphone = microphone;
+    this.player = player;
+    this.resource = resource;
+    player.play(resource);
+    connection.subscribe(player);
+
+    connection.receiver.speaking.on("start", (userId) => {
+      if (userId === client.user?.id) return;
+      const opus = connection.receiver.subscribe(userId, { end: { behavior: EndBehaviorType.AfterSilence, duration: 180 } });
+      const decoder = opus.pipe(new prism.opus.Decoder({ frameSize: 960, channels: 2, rate: 48_000 }));
+      this.decoders.add(decoder);
+      decoder.on("data", (pcm: Buffer) => this.broadcastAudio(userId, pcm));
+      decoder.on("close", () => this.decoders.delete(decoder));
+      decoder.on("error", () => this.decoders.delete(decoder));
+    });
+    player.on(AudioPlayerStatus.Idle, () => {
+      if (this.microphone === microphone && this.resource === resource && !microphone.destroyed) player.play(resource);
+    });
+    return { guildName: guild.name, channelName: channel.name };
+  }
+
+  bindSocket(socket: WebSocket, guildId: string, channelId: string): void {
+    if (guildId !== this.guildId || channelId !== this.channelId) {
+      socket.close(4404, "No active voice connection");
+      return;
+    }
+    if (this.disconnectTimer) clearTimeout(this.disconnectTimer);
+    this.disconnectTimer = null;
+    this.sockets.add(socket);
+    socket.on("message", (data, isBinary) => {
+      if (!isBinary || !this.microphone || this.microphone.destroyed) return;
+      const pcm = Buffer.isBuffer(data) ? data : Buffer.from(data as ArrayBuffer);
+      const alignedBytes = pcm.length - (pcm.length % PCM_FRAME_BYTES);
+      if (alignedBytes > 0) this.microphone.write(pcm.subarray(0, alignedBytes));
+    });
+    const remove = () => {
+      this.sockets.delete(socket);
+      if (this.sockets.size === 0) {
+        this.disconnectTimer = setTimeout(() => { if (this.sockets.size === 0) void this.leave(); }, 5_000);
+        this.disconnectTimer.unref();
+      }
+    };
+    socket.on("close", remove);
+    socket.on("error", remove);
+    socket.send(JSON.stringify({ type: "voice.ready", guildId, channelId }));
+  }
+
+  async leave(): Promise<void> {
+    if (this.disconnectTimer) clearTimeout(this.disconnectTimer);
+    this.disconnectTimer = null;
+    for (const decoder of this.decoders) decoder.destroy();
+    this.decoders.clear();
+    this.microphone?.destroy();
+    this.microphone = null;
+    this.player?.stop(true);
+    this.player = null;
+    this.resource = null;
+    this.connection?.destroy();
+    this.connection = null;
+    this.guildId = null;
+    this.channelId = null;
+    for (const socket of this.sockets) socket.close(1000, "Voice call ended");
+    this.sockets.clear();
+  }
+
+  private broadcastAudio(userId: string, pcm: Buffer): void {
+    const id = Buffer.from(userId, "utf8");
+    const header = Buffer.allocUnsafe(1 + id.length);
+    header.writeUInt8(Math.min(255, id.length), 0);
+    id.copy(header, 1);
+    const frame = Buffer.concat([header, pcm]);
+    for (const socket of this.sockets) if (socket.readyState === 1) socket.send(frame, { binary: true });
+  }
+}
+
