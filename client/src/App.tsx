@@ -7,9 +7,12 @@ import {
   Hash,
   Image as ImageIcon,
   LogOut,
+  MicOff,
   MessageCircle,
   MessageSquare,
   Mic,
+  Phone,
+  PhoneOff,
   Send,
   RefreshCw,
   Reply,
@@ -22,7 +25,7 @@ import {
   WifiOff,
   X,
 } from "lucide-react";
-import type { ChannelSummary, GuildSummary, MemberSummary, MessageDto, MentionResults, RealtimeEvent } from "../../shared/types";
+import type { ChannelSummary, GuildSummary, MemberSummary, MessageDto, MentionResults, RealtimeEvent, VoiceChannelSummary } from "../../shared/types";
 
 type AuthState = "checking" | "locked" | "open";
 type ThemeName = "discord" | "glass" | "instagram" | "light";
@@ -218,6 +221,7 @@ function LoginScreen({
 function ChatDashboard({ onLogout }: { onLogout: () => void }) {
   const [guilds, setGuilds] = useState<GuildSummary[]>([]);
   const [channels, setChannels] = useState<ChannelSummary[]>([]);
+  const [voiceChannels, setVoiceChannels] = useState<VoiceChannelSummary[]>([]);
   const [guildId, setGuildId] = useState("");
   const [channelId, setChannelId] = useState("");
   const [messages, setMessages] = useState<MessageDto[]>([]);
@@ -239,6 +243,10 @@ function ChatDashboard({ onLogout }: { onLogout: () => void }) {
   const [replyTo, setReplyTo] = useState<MessageDto | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [preferences, setPreferences] = useState<Preferences>(readPreferences);
+  const [voiceRoom, setVoiceRoom] = useState<{ guildId: string; channelId: string; guildName: string; channelName: string } | null>(null);
+  const [voiceConnecting, setVoiceConnecting] = useState(false);
+  const [voiceError, setVoiceError] = useState("");
+  const [micMuted, setMicMuted] = useState(false);
   const [mobileChannelList, setMobileChannelList] = useState(true);
   const [showScrollButton, setShowScrollButton] = useState(false);
   const messageContainerRef = useRef<HTMLDivElement>(null);
@@ -252,6 +260,11 @@ function ChatDashboard({ onLogout }: { onLogout: () => void }) {
   const mentionMenuRef = useRef<HTMLDivElement>(null);
   const preferencesRef = useRef(preferences);
   preferencesRef.current = preferences;
+  const micMutedRef = useRef(micMuted);
+  micMutedRef.current = micMuted;
+  const voiceSessionRef = useRef<{ socket: WebSocket; stream: MediaStream; context: AudioContext; processor: ScriptProcessorNode; source: MediaStreamAudioSourceNode; silentGain: GainNode } | null>(null);
+  const playbackCursorRef = useRef(0);
+  const playbackGainsRef = useRef(new Set<GainNode>());
 
   const currentGuild = useMemo(() => guilds.find((guild) => guild.id === guildId) ?? null, [guilds, guildId]);
   const currentChannel = useMemo(() => channels.find((channel) => channel.id === channelId) ?? null, [channels, channelId]);
@@ -261,7 +274,16 @@ function ChatDashboard({ onLogout }: { onLogout: () => void }) {
   useEffect(() => {
     document.documentElement.dataset.theme = preferences.theme;
     localStorage.setItem(PREFERENCES_KEY, JSON.stringify(preferences));
+    for (const gain of playbackGainsRef.current) gain.gain.value = preferences.speakerVolume / 100;
   }, [preferences]);
+
+  useEffect(() => () => {
+    const session = voiceSessionRef.current;
+    if (!session) return;
+    session.processor.disconnect(); session.source.disconnect(); session.silentGain.disconnect();
+    session.stream.getTracks().forEach((track) => track.stop());
+    session.socket.close(); void session.context.close();
+  }, []);
 
   const loadGuilds = useCallback(async () => {
     setLoadingGuilds(true);
@@ -311,6 +333,15 @@ function ChatDashboard({ onLogout }: { onLogout: () => void }) {
     api<{ members: MemberSummary[] }>(`/api/guilds/${guildId}/members`)
       .then(({ members: result }) => active && setMembers(result))
       .catch(() => active && setMembers([]));
+    return () => { active = false; };
+  }, [guildId]);
+
+  useEffect(() => {
+    if (!guildId) { setVoiceChannels([]); return; }
+    let active = true;
+    api<{ channels: VoiceChannelSummary[] }>(`/api/guilds/${guildId}/voice-channels`)
+      .then(({ channels: result }) => active && setVoiceChannels(result))
+      .catch(() => active && setVoiceChannels([]));
     return () => { active = false; };
   }, [guildId]);
 
@@ -562,6 +593,124 @@ function ChatDashboard({ onLogout }: { onLogout: () => void }) {
     void label;
   };
 
+  const leaveVoice = async () => {
+    const session = voiceSessionRef.current;
+    voiceSessionRef.current = null;
+    if (session) {
+      session.processor.disconnect();
+      session.source.disconnect();
+      session.silentGain.disconnect();
+      session.stream.getTracks().forEach((track) => track.stop());
+      session.socket.close();
+      void session.context.close();
+    }
+    setVoiceRoom(null);
+    setMicMuted(false);
+    try { await api("/api/voice/leave", { method: "POST", body: JSON.stringify({}) }); } catch { /* the connection may already be gone */ }
+  };
+
+  const joinVoice = async (channel: VoiceChannelSummary) => {
+    if (!guildId) return;
+    setVoiceError("");
+    setVoiceConnecting(true);
+    let stream: MediaStream | undefined;
+    let context: AudioContext | undefined;
+    let pendingSocket: WebSocket | undefined;
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) throw new Error("이 브라우저에서 마이크를 사용할 수 없습니다. HTTPS 주소로 접속해 주세요.");
+      await leaveVoice();
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false });
+      context = new AudioContext({ sampleRate: 48_000 });
+      await context.resume();
+      const room = await api<{ joined: boolean; guildName: string; channelName: string }>("/api/voice/join", {
+        method: "POST", body: JSON.stringify({ guildId, channelId: channel.id, outputVolume: 1 }),
+      });
+      const scheme = location.protocol === "https:" ? "wss:" : "ws:";
+      const socket = pendingSocket = new WebSocket(`${scheme}//${location.host}/ws/voice?guildId=${guildId}&channelId=${channel.id}`);
+      socket.binaryType = "arraybuffer";
+      await new Promise<void>((resolve, reject) => {
+        const timeout = window.setTimeout(() => reject(new Error("음성 서버 연결 시간이 초과됐습니다.")), 10_000);
+        socket.onopen = () => { clearTimeout(timeout); resolve(); };
+        socket.onerror = () => { clearTimeout(timeout); reject(new Error("음성 데이터 연결에 실패했습니다.")); };
+      });
+      const source = context.createMediaStreamSource(stream);
+      const processor = context.createScriptProcessor(2048, 1, 1);
+      const silentGain = context.createGain();
+      silentGain.gain.value = 0;
+      let pending = new Float32Array(0);
+      processor.onaudioprocess = (event) => {
+        const input = event.inputBuffer.getChannelData(0);
+        const joined = new Float32Array(pending.length + input.length);
+        joined.set(pending); joined.set(input, pending.length);
+        let offset = 0;
+        while (joined.length - offset >= 960) {
+          const mono = joined.subarray(offset, offset + 960);
+          let energy = 0;
+          for (let i = 0; i < mono.length; i++) energy += mono[i]! * mono[i]!;
+          const rms = Math.sqrt(energy / mono.length);
+          const gated = micMutedRef.current || rms < 0.002 + (preferencesRef.current.micSensitivity / 100) * 0.08;
+          const pcm = new Int16Array(960 * 2);
+          if (!gated) for (let i = 0; i < 960; i++) {
+            const value = Math.max(-1, Math.min(1, mono[i]!));
+            const sample = value < 0 ? value * 32768 : value * 32767;
+            pcm[i * 2] = sample;
+            pcm[i * 2 + 1] = sample;
+          }
+          if (socket.readyState === WebSocket.OPEN) socket.send(pcm.buffer);
+          offset += 960;
+        }
+        pending = joined.slice(offset);
+      };
+      socket.onmessage = (event) => {
+        if (!(event.data instanceof ArrayBuffer) || event.data.byteLength < 5) return;
+        const packet = new Uint8Array(event.data);
+        const idLength = packet[0]!;
+        const pcmOffset = 1 + idLength;
+        const sampleCount = Math.floor((packet.length - pcmOffset) / 4);
+        if (!sampleCount) return;
+        const buffer = context!.createBuffer(2, sampleCount, 48_000);
+        const left = buffer.getChannelData(0); const right = buffer.getChannelData(1);
+        const view = new DataView(event.data, pcmOffset);
+        for (let i = 0; i < sampleCount; i++) {
+          left[i] = view.getInt16(i * 4, true) / 32768;
+          right[i] = view.getInt16(i * 4 + 2, true) / 32768;
+        }
+        const player = context!.createBufferSource();
+        const gain = context!.createGain();
+        player.buffer = buffer;
+        gain.gain.value = preferencesRef.current.speakerVolume / 100;
+        playbackGainsRef.current.add(gain);
+        player.onended = () => playbackGainsRef.current.delete(gain);
+        player.connect(gain).connect(context!.destination);
+        const startAt = Math.max(context!.currentTime + 0.03, playbackCursorRef.current);
+        player.start(startAt);
+        playbackCursorRef.current = startAt + buffer.duration;
+      };
+      socket.onclose = () => {
+        const session = voiceSessionRef.current;
+        if (session?.socket !== socket) return;
+        voiceSessionRef.current = null;
+        session.processor.disconnect(); session.source.disconnect(); session.silentGain.disconnect();
+        session.stream.getTracks().forEach((track) => track.stop());
+        void session.context.close();
+        setVoiceRoom(null);
+        setVoiceError("음성 연결이 끊겼습니다. 채널에서 다시 참여해 주세요.");
+      };
+      source.connect(processor);
+      processor.connect(silentGain).connect(context.destination);
+      voiceSessionRef.current = { socket, stream, context, processor, source, silentGain };
+      setVoiceRoom({ guildId, channelId: channel.id, guildName: room.guildName, channelName: room.channelName });
+      setMicMuted(false);
+      setMobileChannelList(false);
+    } catch (error) {
+      pendingSocket?.close();
+      stream?.getTracks().forEach((track) => track.stop());
+      if (context && context.state !== "closed") void context.close();
+      try { await api("/api/voice/leave", { method: "POST", body: JSON.stringify({}) }); } catch { /* ignored */ }
+      setVoiceError(error instanceof Error ? error.message : "음성 채널에 연결하지 못했습니다.");
+    } finally { setVoiceConnecting(false); }
+  };
+
   const logout = async () => {
     try { await api("/api/auth/logout", { method: "POST" }); } catch { /* local state still closes */ }
     onLogout();
@@ -648,6 +797,11 @@ function ChatDashboard({ onLogout }: { onLogout: () => void }) {
               ))}
             </section>
           ))}
+              {voiceChannels.length > 0 && <section className="channel-group voice-group">
+                <div className="channel-category"><Mic size={13} /><span>음성 채널</span></div>
+                {voiceChannels.map((voice) => <button key={voice.id} className="channel-button voice-channel-button" onClick={() => void joinVoice(voice)} disabled={voiceConnecting} title={`${voice.name} 통화 참여`}><Mic size={15} className="channel-hash" /><span>{voice.name}</span><small>{voice.memberCount}</small><Phone size={13} /></button>)}
+              </section>}
+              {voiceError && <div className="voice-error" role="alert">{voiceError}</div>}
         </div>
         <div className="sidebar-user">
           <div className="user-avatar"><ShieldCheck size={16} /></div>
@@ -792,6 +946,11 @@ function ChatDashboard({ onLogout }: { onLogout: () => void }) {
           {!members.length && <div className="members-empty">멤버 정보를 불러오지 못했어요. Developer Portal의 Server Members와 Presence Intent 설정을 확인해 주세요.</div>}
         </aside>
       )}
+      {voiceRoom && <div className="voice-dock">
+        <div className="voice-dock-status"><span className="voice-live-dot" /><div><strong>{voiceRoom.channelName}</strong><small>{voiceRoom.guildName} · {preferences.displayName || "웹 사용자"} · 음성 연결됨</small></div></div>
+        <button className={`voice-control ${micMuted ? "muted" : ""}`} onClick={() => setMicMuted((value) => !value)} title={micMuted ? "마이크 켜기" : "마이크 끄기"} aria-label={micMuted ? "마이크 켜기" : "마이크 끄기"}>{micMuted ? <MicOff size={18} /> : <Mic size={18} />}</button>
+        <button className="voice-leave" onClick={() => void leaveVoice()} title="통화 나가기" aria-label="통화 나가기"><PhoneOff size={18} /></button>
+      </div>}
       {settingsOpen && <SettingsDialog preferences={preferences} onChange={(next) => setPreferences((current) => ({ ...current, ...next }))} onClose={() => setSettingsOpen(false)} />}
     </main>
   );
@@ -817,14 +976,17 @@ function SettingsDialog({ preferences, onChange, onClose }: { preferences: Prefe
           <section className="settings-section"><h3>테마</h3><p>이 브라우저에만 저장됩니다.</p><div className="theme-grid">
             {themes.map((theme) => <button key={theme.id} className={`theme-choice theme-${theme.id} ${preferences.theme === theme.id ? "selected" : ""}`} onClick={() => onChange({ theme: theme.id })} aria-pressed={preferences.theme === theme.id}><span className="theme-preview"><i /><i /><i /></span><strong>{theme.label}</strong><small>{theme.caption}</small></button>)}
           </div></section>
-          <section className="settings-section"><h3>프로필</h3><label className="setting-field"><span>화면 표시 이름</span><input maxLength={24} value={preferences.displayName} onChange={(event) => onChange({ displayName: event.target.value })} placeholder="웹 관리자" /><small>사이드바에 표시됩니다. Discord 봇 계정 이름은 바뀌지 않습니다.</small></label></section>
+          <section className="settings-section"><h3>프로필</h3><label className="setting-field"><span>통화 표시 이름</span><input maxLength={24} value={preferences.displayName} onChange={(event) => onChange({ displayName: event.target.value })} placeholder="웹 사용자" /><small>사이드바와 통화 패널에 표시됩니다. Discord에서는 봇 계정 이름이 표시됩니다.</small></label></section>
           <section className="settings-section"><h3>채팅</h3>
             <SettingToggle title="새 메시지 소리" description="현재 채널 밖에서 새 메시지가 올 때 알림음을 재생합니다." checked={preferences.messageSounds} onChange={(value) => onChange({ messageSounds: value })} />
             <SettingToggle title="촘촘한 메시지 보기" description="메시지 사이의 간격을 줄입니다." checked={preferences.compactMessages} onChange={(value) => onChange({ compactMessages: value })} />
             <SettingToggle title="채널 선택 후 입력창 포커스" description="데스크톱에서 채널을 열면 바로 입력할 수 있습니다." checked={preferences.focusComposer} onChange={(value) => onChange({ focusComposer: value })} />
             <SettingToggle title="Enter로 전송" description="끄면 Enter는 줄 바꿈, Ctrl + Enter는 전송입니다." checked={preferences.enterToSend} onChange={(value) => onChange({ enterToSend: value })} />
           </section>
-          <section className="settings-section settings-tip"><Mic size={17} /><span>음성 통화, 마이크 감도와 출력 음량 설정은 Discord 음성 채널 연결 기능과 함께 제공되어야 합니다.</span></section>
+          <section className="settings-section"><h3>음성</h3>
+            <SettingSlider title="마이크 입력 감도" description="높일수록 더 큰 소리부터 전송해 주변 잡음을 줄입니다." value={preferences.micSensitivity} onChange={(value) => onChange({ micSensitivity: value })} />
+            <SettingSlider title="수신 음량" description="통화에서 들리는 다른 참가자의 소리 크기입니다." value={preferences.speakerVolume} onChange={(value) => onChange({ speakerVolume: value })} />
+          </section>
         </div>
       </section>
     </div>
@@ -833,6 +995,10 @@ function SettingsDialog({ preferences, onChange, onClose }: { preferences: Prefe
 
 function SettingToggle({ title, description, checked, onChange }: { title: string; description: string; checked: boolean; onChange: (value: boolean) => void }) {
   return <label className="setting-toggle"><span><strong>{title}</strong><small>{description}</small></span><input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} /><i aria-hidden="true" /></label>;
+}
+
+function SettingSlider({ title, description, value, onChange }: { title: string; description: string; value: number; onChange: (value: number) => void }) {
+  return <label className="setting-slider"><span><strong>{title}</strong><small>{description}</small></span><input type="range" min="0" max="100" value={value} onChange={(event) => onChange(Number(event.target.value))} /><b>{value}%</b></label>;
 }
 
 function MessageRow({ message, grouped, replyTarget, onReply, compact = false }: { message: MessageDto; grouped: boolean; replyTarget: MessageDto | null; onReply: (message: MessageDto) => void; compact?: boolean }) {
