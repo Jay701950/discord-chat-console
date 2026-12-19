@@ -195,6 +195,7 @@ export function toMessageDto(message: Message): MessageDto {
     content: message.content,
     timestamp: message.createdAt.toISOString(),
     editedTimestamp: message.editedAt?.toISOString() ?? null,
+    replyToId: message.reference?.messageId ?? null,
     images,
   };
 }
@@ -231,12 +232,24 @@ export async function sendMessage(
   guildId: string,
   channelId: string,
   content: string,
+  replyToId?: string,
 ) {
   const { channel, canSend } = await getReadableChannel(client, guildId, channelId);
   if (!canSend) throw new AppError(403, "봇에 이 채널의 메시지 보내기 권한이 없습니다.");
+  if (replyToId) {
+    try {
+      await channel.messages.fetch(replyToId);
+    } catch {
+      throw new AppError(404, "답장할 메시지를 찾을 수 없습니다.");
+    }
+  }
   const users = [...content.matchAll(/<@!?(\d{15,22})>/g)].map((match) => match[1]!);
   const roles = [...content.matchAll(/<@&(\d{15,22})>/g)].map((match) => match[1]!);
-  const message = await channel.send({ content, allowedMentions: { users, roles, parse: [] } });
+  const message = await channel.send({
+    content,
+    ...(replyToId ? { reply: { messageReference: replyToId, failIfNotExists: false } } : {}),
+    allowedMentions: { users, roles, parse: [] },
+  });
   return toMessageDto(message);
 }
 
