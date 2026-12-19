@@ -56,6 +56,7 @@ export interface MessageDto {
   content: string;
   timestamp: string;
   editedTimestamp: string | null;
+  replyToId?: string | null;
   images: ImageAttachment[];
 }
 
