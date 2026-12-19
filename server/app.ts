@@ -1,9 +1,9 @@
 import express, { type NextFunction, type Request, type Response } from "express";
 import { rateLimit } from "express-rate-limit";
 import { z } from "zod";
-import type { Client } from "discord.js";
+import { ChannelType, PermissionFlagsBits, type Client, type VoiceBasedChannel } from "discord.js";
 import { WebSocket, WebSocketServer } from "ws";
-import { AppError, botIsReady, fetchMessages, isReadableByBot, isSnowflake, isSupportedChannel, listGuildMembers, listReadableChannels, listVoiceChannels, searchGuildMentions, sendMessage, toGuildSummary, toMemberSummary, toMessageDto } from "./discord";
+import { AppError, botIsReady, fetchMessages, isReadableByBot, isSnowflake, isSupportedChannel, listGuildMembers, listReadableChannels, listVoiceChannels, listVoiceParticipants, searchGuildMentions, sendMessage, toGuildSummary, toMemberSummary, toMessageDto } from "./discord";
 import type { VoiceBridge } from "./voice";
 import { clearSessionCookie, createSessionValue, isAuthenticatedCookie, passwordsMatch, sessionCookie } from "./auth";
 import type { RealtimeEvent } from "../shared/types";
@@ -365,6 +365,22 @@ export function attachRealtime(server: import("node:http").Server, client: Clien
     client.on("guildMemberRemove", (member) => {
       if (!member.user.bot) broadcast({ type: "member.delete", guildId: member.guild.id, memberId: member.id });
     });
+    client.on("voiceStateUpdate", (oldState, newState) => {
+      const channelIds = new Set([oldState.channelId, newState.channelId].filter((id): id is string => Boolean(id)));
+      for (const channelId of channelIds) {
+        const channel = newState.guild.channels.cache.get(channelId);
+        if (!channel || (channel.type !== ChannelType.GuildVoice && channel.type !== ChannelType.GuildStageVoice)) continue;
+        const botMember = newState.guild.members.me;
+        const permissions = botMember ? channel.permissionsFor(botMember) : null;
+        if (!permissions?.has(PermissionFlagsBits.ViewChannel) || !permissions.has(PermissionFlagsBits.Connect) || !permissions.has(PermissionFlagsBits.Speak)) continue;
+        broadcast({
+          type: "voice.channel.members",
+          guildId: newState.guild.id,
+          channelId,
+          members: listVoiceParticipants(channel as VoiceBasedChannel),
+        });
+      }
+    });
   }
 
   return { wsServer, broadcast, close: () => wsServer.close() };
@@ -381,5 +397,4 @@ export function createAppConfigFromEnv() {
     secureCookies: process.env.NODE_ENV === "production",
   } satisfies AppConfig;
 }
-
 

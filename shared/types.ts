@@ -41,6 +41,18 @@ export interface VoiceChannelSummary {
   parentId: string | null;
   parentName: string | null;
   memberCount: number;
+  members: VoiceParticipantSummary[];
+}
+
+export interface VoiceParticipantSummary {
+  id: string;
+  name: string;
+  displayName: string;
+  avatarUrl: string | null;
+  isBot: boolean;
+  muted: boolean;
+  deafened: boolean;
+  speaking: boolean;
 }
 
 export interface ImageAttachment {
@@ -79,5 +91,5 @@ export type RealtimeEvent =
   | { type: "message.delete"; channelId: string; messageId: string }
   | { type: "member.update"; guildId: string; member: MemberSummary }
   | { type: "member.delete"; guildId: string; memberId: string }
+  | { type: "voice.channel.members"; guildId: string; channelId: string; members: VoiceParticipantSummary[] }
   | { type: "bot.status"; online: boolean };
-

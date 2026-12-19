@@ -1,5 +1,5 @@
 import { PassThrough } from "node:stream";
-import { ChannelType, PermissionFlagsBits, type Client, type VoiceChannel } from "discord.js";
+import { ChannelType, PermissionFlagsBits, type Client, type VoiceBasedChannel, type VoiceChannel, type VoiceState } from "discord.js";
 import {
   AudioPlayerStatus,
   EndBehaviorType,
@@ -15,6 +15,7 @@ import {
 } from "@discordjs/voice";
 import prism from "prism-media";
 import type WebSocket from "ws";
+import { listVoiceParticipants } from "./discord";
 
 const PCM_FRAME_BYTES = 960 * 2 * 2;
 
@@ -27,6 +28,12 @@ export class VoiceBridge {
   private channelId: string | null = null;
   private readonly sockets = new Set<WebSocket>();
   private readonly decoders = new Set<prism.opus.Decoder>();
+  private readonly speakingUsers = new Set<string>();
+  private client: Client | null = null;
+  private voiceStateListener: ((oldState: VoiceState, newState: VoiceState) => void) | null = null;
+  private speakingStartListener: ((userId: string) => void) | null = null;
+  private speakingEndListener: ((userId: string) => void) | null = null;
+  private recoveringConnection: VoiceConnection | null = null;
   private disconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
   async join(client: Client | null, guildId: string, channelId: string, outputVolume: number): Promise<{ guildName: string; channelName: string }> {
@@ -52,12 +59,34 @@ export class VoiceBridge {
     this.connection = connection;
     this.guildId = guildId;
     this.channelId = channelId;
+    this.client = client;
     try {
       await entersState(connection, VoiceConnectionStatus.Ready, 20_000);
     } catch {
-      this.leave();
+      await this.leave();
       throw new Error("Discord 음성 채널에 연결하지 못했습니다. 봇 권한과 채널을 확인해 주세요.");
     }
+
+    connection.on("error", (error) => console.error("Discord 음성 연결 오류:", error.message));
+    connection.on("stateChange", (_oldState, newState) => {
+      if (newState.status === VoiceConnectionStatus.Ready) {
+        this.recoveringConnection = null;
+        this.broadcastParticipants();
+      } else if (newState.status === VoiceConnectionStatus.Disconnected && this.recoveringConnection !== connection) {
+        this.recoveringConnection = connection;
+        void entersState(connection, VoiceConnectionStatus.Ready, 15_000)
+          .then(() => { if (this.connection === connection) this.broadcastParticipants(); })
+          .catch(() => {
+            if (this.connection === connection) this.sendControl({ type: "voice.error", message: "Discord 음성 연결이 끊겼습니다. 음성 채널에서 다시 참여해 주세요." });
+          })
+          .finally(() => { if (this.recoveringConnection === connection) this.recoveringConnection = null; });
+      }
+    });
+
+    this.voiceStateListener = (oldState, newState) => {
+      if (newState.guild.id === this.guildId && (oldState.channelId === this.channelId || newState.channelId === this.channelId)) this.broadcastParticipants();
+    };
+    client.on("voiceStateUpdate", this.voiceStateListener);
 
     const microphone = new PassThrough({ highWaterMark: 64 * 1024 });
     const player = createAudioPlayer();
@@ -69,15 +98,23 @@ export class VoiceBridge {
     player.play(resource);
     connection.subscribe(player);
 
-    connection.receiver.speaking.on("start", (userId) => {
+    this.speakingStartListener = (userId) => {
       if (userId === client.user?.id) return;
+      this.speakingUsers.add(userId);
+      this.broadcastParticipants();
       const opus = connection.receiver.subscribe(userId, { end: { behavior: EndBehaviorType.AfterSilence, duration: 180 } });
       const decoder = opus.pipe(new prism.opus.Decoder({ frameSize: 960, channels: 2, rate: 48_000 }));
       this.decoders.add(decoder);
       decoder.on("data", (pcm: Buffer) => this.broadcastAudio(userId, pcm));
       decoder.on("close", () => this.decoders.delete(decoder));
       decoder.on("error", () => this.decoders.delete(decoder));
-    });
+    };
+    this.speakingEndListener = (userId) => {
+      this.speakingUsers.delete(userId);
+      this.broadcastParticipants();
+    };
+    connection.receiver.speaking.on("start", this.speakingStartListener);
+    connection.receiver.speaking.on("end", this.speakingEndListener);
     player.on(AudioPlayerStatus.Idle, () => {
       if (this.microphone === microphone && this.resource === resource && !microphone.destroyed) player.play(resource);
     });
@@ -86,6 +123,7 @@ export class VoiceBridge {
 
   bindSocket(socket: WebSocket, guildId: string, channelId: string): void {
     if (guildId !== this.guildId || channelId !== this.channelId) {
+      socket.send(JSON.stringify({ type: "voice.error", message: "음성 세션이 준비되지 않았습니다. 채널에서 다시 참여해 주세요." }));
       socket.close(4404, "No active voice connection");
       return;
     }
@@ -105,14 +143,25 @@ export class VoiceBridge {
         this.disconnectTimer.unref();
       }
     };
-    socket.on("close", remove);
+    socket.on("close", (code, reason) => {
+      remove();
+      if (code !== 1000) console.warn("음성 웹 연결이 종료됐습니다.", code, reason.toString("utf8").slice(0, 120));
+    });
     socket.on("error", remove);
-    socket.send(JSON.stringify({ type: "voice.ready", guildId, channelId }));
+    socket.send(JSON.stringify({ type: "voice.ready", guildId, channelId, members: this.currentParticipants() }));
   }
 
   async leave(): Promise<void> {
     if (this.disconnectTimer) clearTimeout(this.disconnectTimer);
     this.disconnectTimer = null;
+    if (this.client && this.voiceStateListener) this.client.off("voiceStateUpdate", this.voiceStateListener);
+    if (this.connection && this.speakingStartListener) this.connection.receiver.speaking.off("start", this.speakingStartListener);
+    if (this.connection && this.speakingEndListener) this.connection.receiver.speaking.off("end", this.speakingEndListener);
+    this.voiceStateListener = null;
+    this.speakingStartListener = null;
+    this.speakingEndListener = null;
+    this.recoveringConnection = null;
+    this.speakingUsers.clear();
     for (const decoder of this.decoders) decoder.destroy();
     this.decoders.clear();
     this.microphone?.destroy();
@@ -122,6 +171,7 @@ export class VoiceBridge {
     this.resource = null;
     this.connection?.destroy();
     this.connection = null;
+    this.client = null;
     this.guildId = null;
     this.channelId = null;
     for (const socket of this.sockets) socket.close(1000, "Voice call ended");
@@ -136,5 +186,23 @@ export class VoiceBridge {
     const frame = Buffer.concat([header, pcm]);
     for (const socket of this.sockets) if (socket.readyState === 1) socket.send(frame, { binary: true });
   }
-}
 
+  private currentParticipants() {
+    if (!this.client || !this.guildId || !this.channelId) return [];
+    const channel = this.client.guilds.cache.get(this.guildId)?.channels.cache.get(this.channelId);
+    if (!channel || (channel.type !== ChannelType.GuildVoice && channel.type !== ChannelType.GuildStageVoice)) return [];
+    return listVoiceParticipants(channel as VoiceBasedChannel, this.speakingUsers);
+  }
+
+  private broadcastParticipants(): void {
+    if (!this.guildId || !this.channelId) return;
+    const members = this.currentParticipants();
+    const message = JSON.stringify({ type: "voice.participants", guildId: this.guildId, channelId: this.channelId, members });
+    for (const socket of this.sockets) if (socket.readyState === 1) socket.send(message);
+  }
+
+  private sendControl(message: { type: string; message?: string }): void {
+    const payload = JSON.stringify(message);
+    for (const socket of this.sockets) if (socket.readyState === 1) socket.send(payload);
+  }
+}

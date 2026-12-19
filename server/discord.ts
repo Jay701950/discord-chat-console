@@ -11,7 +11,7 @@ import {
   type VoiceBasedChannel,
 } from "discord.js";
 import { channelAccess, isImageAttachment } from "./access";
-import type { ChannelSummary, GuildSummary, ImageAttachment, MemberSummary, MessageDto, RoleSummary, VoiceChannelSummary } from "../shared/types";
+import type { ChannelSummary, GuildSummary, ImageAttachment, MemberSummary, MessageDto, RoleSummary, VoiceChannelSummary, VoiceParticipantSummary } from "../shared/types";
 
 export const supportedChannelTypes = new Set<number>([
   ChannelType.GuildText,
@@ -57,13 +57,31 @@ export async function listVoiceChannels(guild: Guild): Promise<VoiceChannelSumma
   const me = guild.members.me ?? await guild.members.fetchMe();
   const fetched = await guild.channels.fetch();
   return [...fetched.values()]
-    .filter((channel): channel is VoiceBasedChannel => channel?.type === ChannelType.GuildVoice || channel?.type === ChannelType.GuildStageVoice)
+    .filter((channel): channel is VoiceBasedChannel => channel?.type === ChannelType.GuildVoice)
     .filter((channel) => {
       const permissions = channel.permissionsFor(me);
       return Boolean(permissions?.has(PermissionFlagsBits.ViewChannel) && permissions.has(PermissionFlagsBits.Connect) && permissions.has(PermissionFlagsBits.Speak));
     })
     .sort((a, b) => (a.parent?.position ?? -1) - (b.parent?.position ?? -1) || a.position - b.position)
-    .map((channel) => ({ id: channel.id, name: channel.name, parentId: channel.parentId, parentName: channel.parent?.name ?? null, memberCount: channel.members.size }));
+    .map((channel) => {
+      const members = listVoiceParticipants(channel);
+      return { id: channel.id, name: channel.name, parentId: channel.parentId, parentName: channel.parent?.name ?? null, memberCount: members.length, members };
+    });
+}
+
+export function listVoiceParticipants(channel: VoiceBasedChannel, speakingUsers: ReadonlySet<string> = new Set()): VoiceParticipantSummary[] {
+  return [...channel.members.values()]
+    .map((member): VoiceParticipantSummary => ({
+      id: member.id,
+      name: member.user.username,
+      displayName: member.displayName,
+      avatarUrl: member.displayAvatarURL({ size: 64 }),
+      isBot: member.user.bot,
+      muted: Boolean(member.voice.selfMute || member.voice.serverMute),
+      deafened: Boolean(member.voice.selfDeaf || member.voice.serverDeaf),
+      speaking: speakingUsers.has(member.id),
+    }))
+    .sort((a, b) => Number(a.isBot) - Number(b.isBot) || a.displayName.localeCompare(b.displayName, "ko"));
 }
 
 export function botIsReady(client: Client | null): client is Client {
@@ -271,5 +289,4 @@ export async function sendMessage(
 export function isSnowflake(value: string): boolean {
   return /^\d{15,22}$/.test(value);
 }
-
 

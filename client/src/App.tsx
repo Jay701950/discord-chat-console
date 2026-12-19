@@ -25,7 +25,7 @@ import {
   WifiOff,
   X,
 } from "lucide-react";
-import type { ChannelSummary, GuildSummary, MemberSummary, MessageDto, MentionResults, RealtimeEvent, VoiceChannelSummary } from "../../shared/types";
+import type { ChannelSummary, GuildSummary, MemberSummary, MessageDto, MentionResults, RealtimeEvent, VoiceChannelSummary, VoiceParticipantSummary } from "../../shared/types";
 
 type AuthState = "checking" | "locked" | "open";
 type ThemeName = "discord" | "glass" | "instagram" | "light";
@@ -98,6 +98,29 @@ function playNotificationSound(): void {
     oscillator.stop(context.currentTime + 0.17);
     oscillator.onended = () => void context.close();
   } catch { /* Audio may be unavailable or blocked before a user gesture. */ }
+}
+
+function playVoiceSound(kind: "join" | "leave", context?: AudioContext): void {
+  let audio = context;
+  try {
+    audio ??= new AudioContext();
+    if (audio.state === "suspended") void audio.resume();
+    const now = audio.currentTime;
+    const notes = kind === "join" ? [{ frequency: 587.33, at: 0 }, { frequency: 783.99, at: 0.12 }] : [{ frequency: 783.99, at: 0 }, { frequency: 523.25, at: 0.12 }];
+    notes.forEach((note, index) => {
+      const oscillator = audio!.createOscillator();
+      const gain = audio!.createGain();
+      oscillator.type = "sine";
+      oscillator.frequency.setValueAtTime(note.frequency, now + note.at);
+      gain.gain.setValueAtTime(0.0001, now + note.at);
+      gain.gain.exponentialRampToValueAtTime(0.055, now + note.at + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + note.at + 0.19);
+      oscillator.connect(gain).connect(audio!.destination);
+      oscillator.start(now + note.at);
+      oscillator.stop(now + note.at + 0.2);
+      if (!context && index === notes.length - 1) oscillator.onended = () => { if (audio?.state !== "closed") void audio?.close(); };
+    });
+  } catch { /* Browser audio may be unavailable or blocked. */ }
 }
 
 function imageHostAllowed(value: string): boolean {
@@ -247,6 +270,7 @@ function ChatDashboard({ onLogout }: { onLogout: () => void }) {
   const [voiceConnecting, setVoiceConnecting] = useState(false);
   const [voiceError, setVoiceError] = useState("");
   const [micMuted, setMicMuted] = useState(false);
+  const [localSpeaking, setLocalSpeaking] = useState(false);
   const [mobileChannelList, setMobileChannelList] = useState(true);
   const [showScrollButton, setShowScrollButton] = useState(false);
   const messageContainerRef = useRef<HTMLDivElement>(null);
@@ -262,6 +286,8 @@ function ChatDashboard({ onLogout }: { onLogout: () => void }) {
   preferencesRef.current = preferences;
   const micMutedRef = useRef(micMuted);
   micMutedRef.current = micMuted;
+  const localSpeakingRef = useRef(false);
+  const localSpeakingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const voiceSessionRef = useRef<{ socket: WebSocket; stream: MediaStream; context: AudioContext; processor: ScriptProcessorNode; source: MediaStreamAudioSourceNode; silentGain: GainNode } | null>(null);
   const playbackCursorsRef = useRef(new Map<string, number>());
   const playbackGainsRef = useRef(new Set<GainNode>());
@@ -447,6 +473,12 @@ function ChatDashboard({ onLogout }: { onLogout: () => void }) {
           if (update.guildId === activeGuildRef.current) setMembers((previous) => previous.filter((member) => member.id !== update.memberId));
           return;
         }
+        if (update.type === "voice.channel.members") {
+          if (update.guildId === activeGuildRef.current) {
+            setVoiceChannels((previous) => previous.map((channel) => channel.id === update.channelId ? { ...channel, members: update.members, memberCount: update.members.length } : channel));
+          }
+          return;
+        }
         if (update.type === "message.create" && update.message.channelId !== activeChannelRef.current && preferencesRef.current.messageSounds) {
           playNotificationSound();
         }
@@ -597,13 +629,18 @@ function ChatDashboard({ onLogout }: { onLogout: () => void }) {
     const session = voiceSessionRef.current;
     voiceSessionRef.current = null;
     if (session) {
+      playVoiceSound("leave", session.context);
       session.processor.disconnect();
       session.source.disconnect();
       session.silentGain.disconnect();
       session.stream.getTracks().forEach((track) => track.stop());
       session.socket.close();
-      void session.context.close();
+      window.setTimeout(() => { if (session.context.state !== "closed") void session.context.close(); }, 360);
     }
+    if (localSpeakingTimerRef.current) clearTimeout(localSpeakingTimerRef.current);
+    localSpeakingTimerRef.current = null;
+    localSpeakingRef.current = false;
+    setLocalSpeaking(false);
     setVoiceRoom(null);
     setMicMuted(false);
     try { await api("/api/voice/leave", { method: "POST", body: JSON.stringify({}) }); } catch { /* the connection may already be gone */ }
@@ -628,11 +665,81 @@ function ChatDashboard({ onLogout }: { onLogout: () => void }) {
       const scheme = location.protocol === "https:" ? "wss:" : "ws:";
       const socket = pendingSocket = new WebSocket(`${scheme}//${location.host}/ws/voice?guildId=${guildId}&channelId=${channel.id}`);
       socket.binaryType = "arraybuffer";
-      await new Promise<void>((resolve, reject) => {
-        const timeout = window.setTimeout(() => reject(new Error("음성 서버 연결 시간이 초과됐습니다.")), 10_000);
-        socket.onopen = () => { clearTimeout(timeout); resolve(); };
-        socket.onerror = () => { clearTimeout(timeout); reject(new Error("음성 데이터 연결에 실패했습니다.")); };
+      let readySettled = false;
+      let readyTimer: ReturnType<typeof setTimeout> | null = null;
+      let resolveReady!: () => void;
+      let rejectReady!: (error: Error) => void;
+      const voiceReady = new Promise<void>((resolve, reject) => {
+        resolveReady = () => {
+          if (readySettled) return;
+          readySettled = true;
+          if (readyTimer) clearTimeout(readyTimer);
+          resolve();
+        };
+        rejectReady = (error) => {
+          if (readySettled) return;
+          readySettled = true;
+          if (readyTimer) clearTimeout(readyTimer);
+          reject(error);
+        };
       });
+      readyTimer = setTimeout(() => rejectReady(new Error("음성 서버가 준비되지 않았습니다. 권한과 서버 연결을 확인하고 다시 참여해 주세요.")), 12_000);
+      socket.addEventListener("error", () => rejectReady(new Error("음성 데이터 연결에 실패했습니다.")), { once: true });
+      socket.addEventListener("close", (event) => {
+        const reason = event.reason || (event.code ? `연결 코드 ${event.code}` : "연결 종료");
+        rejectReady(new Error(`음성 서버 연결이 닫혔습니다. (${reason})`));
+        const session = voiceSessionRef.current;
+        if (session?.socket !== socket) return;
+        voiceSessionRef.current = null;
+        session.processor.disconnect(); session.source.disconnect(); session.silentGain.disconnect();
+        session.stream.getTracks().forEach((track) => track.stop());
+        if (localSpeakingTimerRef.current) clearTimeout(localSpeakingTimerRef.current);
+        localSpeakingTimerRef.current = null;
+        localSpeakingRef.current = false;
+        setLocalSpeaking(false);
+        void session.context.close();
+        setVoiceRoom(null);
+        setVoiceError(`음성 연결이 끊겼습니다. (${reason}) 채널에서 다시 참여해 주세요.`);
+      });
+      socket.addEventListener("message", (event) => {
+        if (typeof event.data === "string") {
+          let control: { type?: string; guildId?: string; channelId?: string; message?: string; members?: VoiceParticipantSummary[] };
+          try { control = JSON.parse(event.data) as typeof control; } catch { return; }
+          if ((control.type === "voice.ready" || control.type === "voice.participants") && control.guildId === guildId && control.channelId === channel.id && Array.isArray(control.members)) {
+            setVoiceChannels((previous) => previous.map((voice) => voice.id === channel.id ? { ...voice, members: control.members!, memberCount: control.members!.length } : voice));
+            if (control.type === "voice.ready") resolveReady();
+          } else if (control.type === "voice.error") {
+            rejectReady(new Error(control.message ?? "Discord 음성 연결이 끊겼습니다."));
+            setVoiceError(control.message ?? "Discord 음성 연결이 끊겼습니다.");
+          }
+          return;
+        }
+        if (!(event.data instanceof ArrayBuffer) || event.data.byteLength < 5 || !context) return;
+        const packet = new Uint8Array(event.data);
+        const idLength = packet[0]!;
+        const pcmOffset = 1 + idLength;
+        const speakerId = new TextDecoder().decode(packet.subarray(1, pcmOffset));
+        const sampleCount = Math.floor((packet.length - pcmOffset) / 4);
+        if (!sampleCount) return;
+        const buffer = context.createBuffer(2, sampleCount, 48_000);
+        const left = buffer.getChannelData(0); const right = buffer.getChannelData(1);
+        const view = new DataView(event.data, pcmOffset);
+        for (let i = 0; i < sampleCount; i++) {
+          left[i] = view.getInt16(i * 4, true) / 32768;
+          right[i] = view.getInt16(i * 4 + 2, true) / 32768;
+        }
+        const player = context.createBufferSource();
+        const gain = context.createGain();
+        player.buffer = buffer;
+        gain.gain.value = preferencesRef.current.speakerVolume / 100;
+        playbackGainsRef.current.add(gain);
+        player.onended = () => playbackGainsRef.current.delete(gain);
+        player.connect(gain).connect(context.destination);
+        const startAt = Math.max(context.currentTime + 0.03, playbackCursorsRef.current.get(speakerId) ?? 0);
+        player.start(startAt);
+        playbackCursorsRef.current.set(speakerId, startAt + buffer.duration);
+      });
+      await voiceReady;
       const source = context.createMediaStreamSource(stream);
       const processor = context.createScriptProcessor(2048, 1, 1);
       const silentGain = context.createGain();
@@ -649,6 +756,14 @@ function ChatDashboard({ onLogout }: { onLogout: () => void }) {
           for (let i = 0; i < mono.length; i++) energy += mono[i]! * mono[i]!;
           const rms = Math.sqrt(energy / mono.length);
           const gated = micMutedRef.current || rms < 0.002 + (preferencesRef.current.micSensitivity / 100) * 0.08;
+          if (!gated) {
+            if (!localSpeakingRef.current) { localSpeakingRef.current = true; setLocalSpeaking(true); }
+            if (localSpeakingTimerRef.current) clearTimeout(localSpeakingTimerRef.current);
+            localSpeakingTimerRef.current = setTimeout(() => {
+              localSpeakingRef.current = false;
+              setLocalSpeaking(false);
+            }, 240);
+          }
           const pcm = new Int16Array(960 * 2);
           if (!gated) for (let i = 0; i < 960; i++) {
             const value = Math.max(-1, Math.min(1, mono[i]!));
@@ -661,47 +776,12 @@ function ChatDashboard({ onLogout }: { onLogout: () => void }) {
         }
         pending = joined.slice(offset);
       };
-      socket.onmessage = (event) => {
-        if (!(event.data instanceof ArrayBuffer) || event.data.byteLength < 5) return;
-        const packet = new Uint8Array(event.data);
-        const idLength = packet[0]!;
-        const pcmOffset = 1 + idLength;
-        const speakerId = new TextDecoder().decode(packet.subarray(1, pcmOffset));
-        const sampleCount = Math.floor((packet.length - pcmOffset) / 4);
-        if (!sampleCount) return;
-        const buffer = context!.createBuffer(2, sampleCount, 48_000);
-        const left = buffer.getChannelData(0); const right = buffer.getChannelData(1);
-        const view = new DataView(event.data, pcmOffset);
-        for (let i = 0; i < sampleCount; i++) {
-          left[i] = view.getInt16(i * 4, true) / 32768;
-          right[i] = view.getInt16(i * 4 + 2, true) / 32768;
-        }
-        const player = context!.createBufferSource();
-        const gain = context!.createGain();
-        player.buffer = buffer;
-        gain.gain.value = preferencesRef.current.speakerVolume / 100;
-        playbackGainsRef.current.add(gain);
-        player.onended = () => playbackGainsRef.current.delete(gain);
-        player.connect(gain).connect(context!.destination);
-        const startAt = Math.max(context!.currentTime + 0.03, playbackCursorsRef.current.get(speakerId) ?? 0);
-        player.start(startAt);
-        playbackCursorsRef.current.set(speakerId, startAt + buffer.duration);
-      };
-      socket.onclose = () => {
-        const session = voiceSessionRef.current;
-        if (session?.socket !== socket) return;
-        voiceSessionRef.current = null;
-        session.processor.disconnect(); session.source.disconnect(); session.silentGain.disconnect();
-        session.stream.getTracks().forEach((track) => track.stop());
-        void session.context.close();
-        setVoiceRoom(null);
-        setVoiceError("음성 연결이 끊겼습니다. 채널에서 다시 참여해 주세요.");
-      };
       source.connect(processor);
       processor.connect(silentGain).connect(context.destination);
       voiceSessionRef.current = { socket, stream, context, processor, source, silentGain };
       setVoiceRoom({ guildId, channelId: channel.id, guildName: room.guildName, channelName: room.channelName });
       setMicMuted(false);
+      playVoiceSound("join", context);
       setMobileChannelList(false);
     } catch (error) {
       pendingSocket?.close();
@@ -800,7 +880,23 @@ function ChatDashboard({ onLogout }: { onLogout: () => void }) {
           ))}
               {voiceChannels.length > 0 && <section className="channel-group voice-group">
                 <div className="channel-category"><Mic size={13} /><span>음성 채널</span></div>
-                {voiceChannels.map((voice) => <button key={voice.id} className="channel-button voice-channel-button" onClick={() => void joinVoice(voice)} disabled={voiceConnecting} title={`${voice.name} 통화 참여`}><Mic size={15} className="channel-hash" /><span>{voice.name}</span><small>{voice.memberCount}</small><Phone size={13} /></button>)}
+                {voiceChannels.map((voice) => <Fragment key={voice.id}>
+                  <button className={`channel-button voice-channel-button ${voiceRoom?.channelId === voice.id ? "selected" : ""}`} onClick={() => void joinVoice(voice)} disabled={voiceConnecting} title={`${voice.name} 통화 참여`}><Mic size={15} className="channel-hash" /><span>{voice.name}</span><small>{voice.memberCount}</small><Phone size={13} /></button>
+                  {voiceRoom?.channelId === voice.id && <div className="voice-member-list" aria-label={`${voice.name} 음성 참가자`}>
+                    <div className="voice-member-row voice-web-member">
+                      <div className={`voice-member-avatar ${localSpeaking && !micMuted ? "speaking" : ""}`}><span>{(preferences.displayName.trim() || "웹").slice(0, 1)}</span></div>
+                      <div className="voice-member-name"><span>{preferences.displayName.trim() || "웹 관리자"}</span><small>{micMuted ? "마이크 꺼짐" : "웹 음성"}</small></div>
+                      {micMuted && <MicOff size={13} className="voice-member-muted" />}
+                    </div>
+                    {voice.members.map((member) => <div className="voice-member-row" key={member.id}>
+                      <div className={`voice-member-avatar ${member.speaking ? "speaking" : ""}`}>
+                        {member.avatarUrl ? <img src={member.avatarUrl} alt="" /> : <span>{member.displayName.slice(0, 1)}</span>}
+                      </div>
+                      <div className="voice-member-name"><span>{member.displayName}</span>{member.isBot && <small>봇</small>}</div>
+                      {member.muted && <MicOff size={13} className="voice-member-muted" />}
+                    </div>)}
+                  </div>}
+                </Fragment>)}
               </section>}
               {voiceError && <div className="voice-error" role="alert">{voiceError}</div>}
         </div>
@@ -1082,4 +1178,3 @@ function mergeMessages(older: MessageDto[], current: MessageDto[]): MessageDto[]
   for (const message of [...older, ...current]) byId.set(message.id, message);
   return [...byId.values()].sort((a, b) => a.timestamp.localeCompare(b.timestamp));
 }
-
