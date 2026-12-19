@@ -91,7 +91,26 @@ export function createApp(client: Client | null, config: AppConfig) {
   });
 
   app.get("/api/health", (_req, res) => {
-    res.json({ ok: true, botOnline: botIsReady(client) });
+    const botOnline = botIsReady(client);
+    res.setHeader("Cache-Control", "no-store");
+    res.json({
+      status: botOnline ? "ok" : "degraded",
+      service: "discord-chat-console",
+      uptimeSeconds: Math.floor(process.uptime()),
+      timestamp: new Date().toISOString(),
+      bot: { online: botOnline },
+    });
+  });
+
+  app.get("/api/ready", (_req, res) => {
+    const botOnline = botIsReady(client);
+    res.setHeader("Cache-Control", "no-store");
+    res.status(botOnline ? 200 : 503).json({
+      ready: botOnline,
+      service: "discord-chat-console",
+      bot: { online: botOnline },
+      timestamp: new Date().toISOString(),
+    });
   });
 
   app.get("/api/auth/me", (req, res) => {
