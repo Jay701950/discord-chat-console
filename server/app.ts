@@ -14,7 +14,7 @@ interface AppConfig {
 }
 
 const loginSchema = z.object({ password: z.string().min(1).max(256) });
-const sendSchema = z.object({ content: z.string().trim().min(1).max(2000) });
+const sendSchema = z.object({ content: z.string().trim().min(1).max(2000), replyToId: z.string().optional() });
 
 function cookieIsValid(req: Request, secret: string): boolean {
   return isAuthenticatedCookie(req.headers.cookie, secret);
@@ -181,7 +181,8 @@ export function createApp(client: Client | null, config: AppConfig) {
       const channelId = routeSnowflake(req.params.channelId, "채널 ID");
       const parsed = sendSchema.safeParse(req.body);
       if (!parsed.success) throw new AppError(400, "메시지는 1~2000자여야 합니다.");
-      const message = await sendMessage(client, guildId, channelId, parsed.data.content);
+      if (parsed.data.replyToId) assertSnowflake(parsed.data.replyToId, "답장 메시지 ID");
+      const message = await sendMessage(client, guildId, channelId, parsed.data.content, parsed.data.replyToId);
       res.status(201).json({ message });
     } catch (error) {
       next(error);
