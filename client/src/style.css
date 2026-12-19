@@ -322,12 +322,14 @@ button { color: inherit; }
 .setting-slider input { grid-row: 2; width: 100%; accent-color: var(--accent); }
 .setting-slider b { grid-column: 2; grid-row: 1 / 3; color: var(--accent-light); font-size: 10px; }
 
-html[data-theme="glass"] { --bg-app: #343b49; --bg-rail: #11182770; --bg-sidebar: #252f4275; --bg-input: #11182778; --bg-elevated: #2632488c; --line: #ffffff38; --accent: #83aaff; --accent-light: #b5ceff; }
+html[data-theme="glass"] { --bg-app: #343b49; --bg-rail: #11182758; --bg-sidebar: #252f4258; --bg-input: #11182754; --bg-elevated: #26324870; --line: #ffffff42; --accent: #83aaff; --accent-light: #b5ceff; }
 html[data-theme="glass"] body { background: #161c2a; }
 html[data-theme="glass"] .chat-app { background: radial-gradient(ellipse at 75% 8%,#a8c8ff58,transparent 32%), radial-gradient(ellipse at 15% 88%,#a278e84d,transparent 38%), linear-gradient(135deg,#2c405d,#1b2131 65%,#473653); }
 html[data-theme="glass"] .chat-main { background: #252d3c52; }
 html[data-theme="glass"] .server-rail, html[data-theme="glass"] .channel-sidebar, html[data-theme="glass"] .members-panel, html[data-theme="glass"] .settings-dialog { background-color: var(--bg-sidebar); backdrop-filter: blur(28px) saturate(160%); -webkit-backdrop-filter: blur(28px) saturate(160%); }
 html[data-theme="glass"] .server-rail { background-color: var(--bg-rail); }
+html[data-theme="glass"] .settings-backdrop { background: #0b10242e; backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); }
+html[data-theme="glass"] .settings-dialog { background: #26395482; border-color: #ffffff58; box-shadow: 0 26px 90px #0004, inset 0 1px #ffffff35; }
 html[data-theme="glass"] .composer, html[data-theme="glass"] .mention-menu { border-color: #ffffff38; background: #10172470; backdrop-filter: blur(20px) saturate(150%); -webkit-backdrop-filter: blur(20px) saturate(150%); }
 html[data-theme="glass"] .sidebar-user { background: #121a2870; }
 html[data-theme="glass"] .theme-choice, html[data-theme="glass"] .setting-field input { background: #0e172a70; }
