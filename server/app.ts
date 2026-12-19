@@ -377,7 +377,7 @@ export function attachRealtime(server: import("node:http").Server, client: Clien
           type: "voice.channel.members",
           guildId: newState.guild.id,
           channelId,
-          members: listVoiceParticipants(channel as VoiceBasedChannel),
+          members: listVoiceParticipants(channel as VoiceBasedChannel, voiceBridge?.speakingUsersFor(newState.guild.id, channelId)),
         });
       }
     });

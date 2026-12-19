@@ -882,12 +882,12 @@ function ChatDashboard({ onLogout }: { onLogout: () => void }) {
                 <div className="channel-category"><Mic size={13} /><span>음성 채널</span></div>
                 {voiceChannels.map((voice) => <Fragment key={voice.id}>
                   <button className={`channel-button voice-channel-button ${voiceRoom?.channelId === voice.id ? "selected" : ""}`} onClick={() => void joinVoice(voice)} disabled={voiceConnecting} title={`${voice.name} 통화 참여`}><Mic size={15} className="channel-hash" /><span>{voice.name}</span><small>{voice.memberCount}</small><Phone size={13} /></button>
-                  {voiceRoom?.channelId === voice.id && <div className="voice-member-list" aria-label={`${voice.name} 음성 참가자`}>
-                    <div className="voice-member-row voice-web-member">
+                  {(voice.members.length > 0 || voiceRoom?.channelId === voice.id) && <div className="voice-member-list" aria-label={`${voice.name} 음성 참가자`}>
+                    {voiceRoom?.channelId === voice.id && <div className="voice-member-row voice-web-member">
                       <div className={`voice-member-avatar ${localSpeaking && !micMuted ? "speaking" : ""}`}><span>{(preferences.displayName.trim() || "웹").slice(0, 1)}</span></div>
                       <div className="voice-member-name"><span>{preferences.displayName.trim() || "웹 관리자"}</span><small>{micMuted ? "마이크 꺼짐" : "웹 음성"}</small></div>
                       {micMuted && <MicOff size={13} className="voice-member-muted" />}
-                    </div>
+                    </div>}
                     {voice.members.map((member) => <div className="voice-member-row" key={member.id}>
                       <div className={`voice-member-avatar ${member.speaking ? "speaking" : ""}`}>
                         {member.avatarUrl ? <img src={member.avatarUrl} alt="" /> : <span>{member.displayName.slice(0, 1)}</span>}

@@ -121,6 +121,10 @@ export class VoiceBridge {
     return { guildName: guild.name, channelName: channel.name };
   }
 
+  speakingUsersFor(guildId: string, channelId: string): ReadonlySet<string> {
+    return this.guildId === guildId && this.channelId === channelId ? this.speakingUsers : new Set<string>();
+  }
+
   bindSocket(socket: WebSocket, guildId: string, channelId: string): void {
     if (guildId !== this.guildId || channelId !== this.channelId) {
       socket.send(JSON.stringify({ type: "voice.error", message: "음성 세션이 준비되지 않았습니다. 채널에서 다시 참여해 주세요." }));
@@ -162,6 +166,7 @@ export class VoiceBridge {
     this.speakingEndListener = null;
     this.recoveringConnection = null;
     this.speakingUsers.clear();
+    this.broadcastParticipants();
     for (const decoder of this.decoders) decoder.destroy();
     this.decoders.clear();
     this.microphone?.destroy();
