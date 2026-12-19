@@ -71,6 +71,8 @@ Render 무료 웹 서비스는 수신 요청이 15분간 없으면 잠들 수 �
 
 ## API 및 동작
 
+- `GET /api/health`: 로그인 없이 확인하는 liveness 상태. 앱 프로세스가 응답하면 HTTP 200을 반환하고, 봇 연결 여부·가동 시간·확인 시각을 JSON으로 보여줍니다. 봇이 Discord에 재연결 중이어도 Render가 웹 서비스를 불필요하게 재시작하지 않도록 봇 상태는 `status: "degraded"`로 표시합니다.
+- `GET /api/ready`: 로그인 없이 확인하는 readiness 상태. 봇이 Discord에 연결되면 HTTP 200 (`ready: true`), 연결되지 않았으면 HTTP 503 (`ready: false`)을 반환합니다.
 - `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`: 공유 비밀번호와 보안 세션
 - `GET /api/guilds`, `GET /api/guilds/:guildId/channels`: 봇이 속한 서버와 읽을 수 있는 채널
 - `GET /api/guilds/:guildId/members`, `GET /api/guilds/:guildId/mentions?q=...`: 온라인 멤버 목록과 멘션 추천
