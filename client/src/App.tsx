@@ -806,7 +806,11 @@ function ChatDashboard({ onLogout }: { onLogout: () => void }) {
         </div>
         <div className="sidebar-user">
           <div className="user-avatar"><ShieldCheck size={16} /></div>
-          <div className="user-meta"><strong>{preferences.displayName || "웹 관리자"}</strong><span>공유 비밀번호 접속</span></div>
+          <div className="user-meta"><strong>{preferences.displayName.trim() || "닉네임 설정"}</strong><span>{voiceRoom ? `${voiceRoom.channelName} · 음성 통화 중` : "공유 비밀번호 접속"}</span></div>
+          {voiceRoom && <>
+            <button className={`user-voice-control ${micMuted ? "muted" : ""}`} onClick={() => setMicMuted((value) => !value)} title={micMuted ? "마이크 켜기" : "마이크 끄기"} aria-label={micMuted ? "마이크 켜기" : "마이크 끄기"}>{micMuted ? <MicOff size={15} /> : <Mic size={15} />}</button>
+            <button className="user-voice-leave" onClick={() => void leaveVoice()} title="통화 나가기" aria-label="통화 나가기"><PhoneOff size={15} /></button>
+          </>}
           <button className="user-logout" onClick={logout} aria-label="로그아웃" title="로그아웃"><LogOut size={16} /></button>
         </div>
       </aside>
@@ -826,6 +830,7 @@ function ChatDashboard({ onLogout }: { onLogout: () => void }) {
           <button className={`members-toggle ${showMembers ? "active" : ""}`} onClick={() => setShowMembers((value) => !value)} title="서버 멤버" aria-label="서버 멤버 목록"><Users size={17} /></button>
           <button className="members-toggle" onClick={() => setSettingsOpen(true)} title="설정" aria-label="설정"><SettingsIcon size={17} /></button>
         </header>
+        {voiceRoom && <div className="mobile-voice-strip"><span className="voice-live-dot" /><strong>{voiceRoom.channelName} 통화 중</strong><button className={micMuted ? "muted" : ""} onClick={() => setMicMuted((value) => !value)} aria-label={micMuted ? "마이크 켜기" : "마이크 끄기"}>{micMuted ? <MicOff size={16} /> : <Mic size={16} />}</button><button className="leave" onClick={() => void leaveVoice()} aria-label="통화 나가기"><PhoneOff size={16} /></button></div>}
 
         <div
           className="message-list"
@@ -947,11 +952,6 @@ function ChatDashboard({ onLogout }: { onLogout: () => void }) {
           {!members.length && <div className="members-empty">멤버 정보를 불러오지 못했어요. Developer Portal의 Server Members와 Presence Intent 설정을 확인해 주세요.</div>}
         </aside>
       )}
-      {voiceRoom && <div className="voice-dock">
-        <div className="voice-dock-status"><span className="voice-live-dot" /><div><strong>{voiceRoom.channelName}</strong><small>{voiceRoom.guildName} · {preferences.displayName || "웹 사용자"} · 음성 연결됨</small></div></div>
-        <button className={`voice-control ${micMuted ? "muted" : ""}`} onClick={() => setMicMuted((value) => !value)} title={micMuted ? "마이크 켜기" : "마이크 끄기"} aria-label={micMuted ? "마이크 켜기" : "마이크 끄기"}>{micMuted ? <MicOff size={18} /> : <Mic size={18} />}</button>
-        <button className="voice-leave" onClick={() => void leaveVoice()} title="통화 나가기" aria-label="통화 나가기"><PhoneOff size={18} /></button>
-      </div>}
       {settingsOpen && <SettingsDialog preferences={preferences} onChange={(next) => setPreferences((current) => ({ ...current, ...next }))} onClose={() => setSettingsOpen(false)} />}
     </main>
   );
@@ -977,7 +977,7 @@ function SettingsDialog({ preferences, onChange, onClose }: { preferences: Prefe
           <section className="settings-section"><h3>테마</h3><p>이 브라우저에만 저장됩니다.</p><div className="theme-grid">
             {themes.map((theme) => <button key={theme.id} className={`theme-choice theme-${theme.id} ${preferences.theme === theme.id ? "selected" : ""}`} onClick={() => onChange({ theme: theme.id })} aria-pressed={preferences.theme === theme.id}><span className="theme-preview"><i /><i /><i /></span><strong>{theme.label}</strong><small>{theme.caption}</small></button>)}
           </div></section>
-          <section className="settings-section"><h3>프로필</h3><label className="setting-field"><span>통화 표시 이름</span><input maxLength={24} value={preferences.displayName} onChange={(event) => onChange({ displayName: event.target.value })} placeholder="웹 사용자" /><small>사이드바와 통화 패널에 표시됩니다. Discord에서는 봇 계정 이름이 표시됩니다.</small></label></section>
+          <section className="settings-section"><h3>프로필</h3><label className="setting-field"><span>내 닉네임</span><input maxLength={24} value={preferences.displayName} onChange={(event) => onChange({ displayName: event.target.value })} placeholder="예: Jay" /><small>왼쪽 프로필과 통화 상태에 표시됩니다. 공유 비밀번호 로그인이라 닉네임은 직접 입력해 주세요. Discord에서는 봇 계정 이름이 표시됩니다.</small></label></section>
           <section className="settings-section"><h3>채팅</h3>
             <SettingToggle title="새 메시지 소리" description="현재 채널 밖에서 새 메시지가 올 때 알림음을 재생합니다." checked={preferences.messageSounds} onChange={(value) => onChange({ messageSounds: value })} />
             <SettingToggle title="촘촘한 메시지 보기" description="메시지 사이의 간격을 줄입니다." checked={preferences.compactMessages} onChange={(value) => onChange({ compactMessages: value })} />
