@@ -198,8 +198,8 @@ export function createApp(client: Client | null, config: AppConfig, voiceBridge?
 
   app.post("/api/voice/leave", requireAuth(config.sessionSecret), requireSameOrigin, async (_req, res, next) => {
     try {
-      await voiceBridge?.leave();
-      res.json({ joined: false });
+      const room = await voiceBridge?.leave();
+      res.json({ joined: false, ...(room ?? {}) });
     } catch (error) { next(error); }
   });
 
@@ -397,4 +397,5 @@ export function createAppConfigFromEnv() {
     secureCookies: process.env.NODE_ENV === "production",
   } satisfies AppConfig;
 }
+
 

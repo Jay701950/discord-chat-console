@@ -225,7 +225,18 @@ export function toMessageDto(message: Message): MessageDto {
       avatarUrl: message.author.displayAvatarURL({ size: 64 }),
       isBot: message.author.bot,
     },
-    content: message.content,
+    content: message.content.replace(/<@!?([0-9]{15,22})>|<@&([0-9]{15,22})>/g, (mention, userId: string | undefined, roleId: string | undefined) => {
+      if (userId) {
+        const member = message.mentions.members?.get(userId) ?? message.guild?.members.cache.get(userId);
+        const user = message.mentions.users.get(userId) ?? message.client.users.cache.get(userId);
+        return `@${member?.displayName ?? user?.globalName ?? user?.username ?? "사용자"}`;
+      }
+      if (roleId) {
+        const role = message.mentions.roles.get(roleId) ?? message.guild?.roles.cache.get(roleId);
+        return `@${role?.name ?? "역할"}`;
+      }
+      return mention;
+    }),
     timestamp: message.createdAt.toISOString(),
     editedTimestamp: message.editedAt?.toISOString() ?? null,
     replyToId: message.reference?.messageId ?? null,
@@ -289,4 +300,5 @@ export async function sendMessage(
 export function isSnowflake(value: string): boolean {
   return /^\d{15,22}$/.test(value);
 }
+
 

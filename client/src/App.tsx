@@ -643,7 +643,13 @@ function ChatDashboard({ onLogout }: { onLogout: () => void }) {
     setLocalSpeaking(false);
     setVoiceRoom(null);
     setMicMuted(false);
-    try { await api("/api/voice/leave", { method: "POST", body: JSON.stringify({}) }); } catch { /* the connection may already be gone */ }
+    playbackCursorsRef.current.clear();
+    try {
+      const result = await api<{ joined: false; channelId?: string | null; members?: VoiceParticipantSummary[] }>("/api/voice/leave", { method: "POST", body: JSON.stringify({}) });
+      if (result.channelId && result.members) {
+        setVoiceChannels((previous) => previous.map((voice) => voice.id === result.channelId ? { ...voice, members: result.members!, memberCount: result.members!.length } : voice));
+      }
+    } catch { /* the connection may already be gone */ }
   };
 
   const joinVoice = async (channel: VoiceChannelSummary) => {
@@ -1178,3 +1184,4 @@ function mergeMessages(older: MessageDto[], current: MessageDto[]): MessageDto[]
   for (const message of [...older, ...current]) byId.set(message.id, message);
   return [...byId.values()].sort((a, b) => a.timestamp.localeCompare(b.timestamp));
 }
+
