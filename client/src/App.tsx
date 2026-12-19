@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import {
   ArrowDown,
   ArrowLeft,
+  Copy,
   ChevronDown,
   Hash,
   Image as ImageIcon,
@@ -10,6 +11,7 @@ import {
   MessageSquare,
   Send,
   RefreshCw,
+  Reply,
   Server,
   Users,
   ShieldCheck,
@@ -190,9 +192,11 @@ function ChatDashboard({ onLogout }: { onLogout: () => void }) {
   const [showMembers, setShowMembers] = useState(false);
   const [mentionResults, setMentionResults] = useState<MentionResults>({ members: [], roles: [] });
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+  const [replyTo, setReplyTo] = useState<MessageDto | null>(null);
   const [mobileChannelList, setMobileChannelList] = useState(true);
   const [showScrollButton, setShowScrollButton] = useState(false);
   const messageContainerRef = useRef<HTMLDivElement>(null);
+  const composerRef = useRef<HTMLTextAreaElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const restoreScrollRef = useRef<{ top: number; height: number } | null>(null);
   const shouldStickToBottom = useRef(true);
@@ -292,6 +296,13 @@ function ChatDashboard({ onLogout }: { onLogout: () => void }) {
       .finally(() => active && setLoadingMessages(false));
     return () => { active = false; };
   }, [guildId, channelId]);
+
+  useEffect(() => {
+    setReplyTo(null);
+    if (!channelId) return;
+    const focus = requestAnimationFrame(() => composerRef.current?.focus());
+    return () => cancelAnimationFrame(focus);
+  }, [channelId]);
 
   useEffect(() => {
     let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
@@ -408,10 +419,11 @@ function ChatDashboard({ onLogout }: { onLogout: () => void }) {
     try {
       const result = await api<{ message: MessageDto }>(`/api/guilds/${guildId}/channels/${channelId}/messages`, {
         method: "POST",
-        body: JSON.stringify({ content }),
+        body: JSON.stringify({ content, ...(replyTo ? { replyToId: replyTo.id } : {}) }),
       });
       setMessages((previous) => upsertMessage(previous, result.message));
       setDraft("");
+      setReplyTo(null);
       setMentionQuery(null);
       shouldStickToBottom.current = true;
     } catch (error) {
@@ -423,6 +435,7 @@ function ChatDashboard({ onLogout }: { onLogout: () => void }) {
 
   const onComposerKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (mentionQuery !== null && event.key === "Escape") { setMentionQuery(null); return; }
+    if (replyTo && event.key === "Escape") { setReplyTo(null); return; }
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
       void send();
@@ -592,7 +605,9 @@ function ChatDashboard({ onLogout }: { onLogout: () => void }) {
           {!loadingMessages && messages.map((message, index) => {
             const previous = messages[index - 1];
             const grouped = Boolean(previous && previous.author.id === message.author.id && new Date(message.timestamp).getTime() - new Date(previous.timestamp).getTime() < 5 * 60 * 1000);
-            return <MessageRow key={message.id} message={message} grouped={grouped} />;
+            const startsNewDay = !previous || new Date(previous.timestamp).toDateString() !== new Date(message.timestamp).toDateString();
+            const replyTarget = message.replyToId ? messages.find((candidate) => candidate.id === message.replyToId) ?? null : null;
+            return <Fragment key={message.id}>{startsNewDay && <div className="message-date-divider day-divider"><span>{formatDate(message.timestamp)}</span></div>}<MessageRow message={message} grouped={grouped} replyTarget={replyTarget} onReply={setReplyTo} /></Fragment>;
           })}
           {currentChannel && !loadingMessages && messages.length === 0 && !dashboardError && (
             <div className="empty-messages">
@@ -622,9 +637,12 @@ function ChatDashboard({ onLogout }: { onLogout: () => void }) {
           ) : !canSend ? (
             <div className="composer-readonly"><ShieldCheck size={16} /> 이 채널은 봇이 읽기만 할 수 있어요</div>
           ) : (
+            <>
+            {replyTo && <div className="reply-compose-preview"><Reply size={14} /><span><strong>{replyTo.author.displayName}</strong>에게 답장 중</span><small>{replyTo.content || "첨부 파일"}</small><button type="button" onClick={() => setReplyTo(null)} aria-label="답장 취소"><X size={14} /></button></div>}
             <form className="composer" onSubmit={send}>
               <div className="composer-left"><div className="composer-avatar"><MessageSquare size={15} /></div></div>
               <textarea
+                ref={composerRef}
                 rows={1}
                 aria-label={`${currentChannel.name}에 메시지 보내기`}
                 value={draft}
@@ -657,6 +675,7 @@ function ChatDashboard({ onLogout }: { onLogout: () => void }) {
               </div>
               <div className="composer-hint">Enter로 전송 · Shift + Enter로 줄 바꿈</div>
             </form>
+            </>
           )}
           <div className="composer-footnote"><span className={`status-dot ${botOnline ? "online" : "offline"}`} /> 메시지는 Discord 봇 계정으로 전송됩니다</div>
         </div>
@@ -677,7 +696,15 @@ function ChatDashboard({ onLogout }: { onLogout: () => void }) {
   );
 }
 
-function MessageRow({ message, grouped }: { message: MessageDto; grouped: boolean }) {
+function MessageRow({ message, grouped, replyTarget, onReply }: { message: MessageDto; grouped: boolean; replyTarget: MessageDto | null; onReply: (message: MessageDto) => void }) {
+  const [copied, setCopied] = useState(false);
+  const copyMessage = async () => {
+    try {
+      await navigator.clipboard.writeText(message.content || message.images[0]?.url || "");
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1400);
+    } catch { /* Clipboard access may be unavailable on non-secure origins. */ }
+  };
   return (
     <article className={`message-row ${grouped ? "grouped" : ""}`}>
       {!grouped ? (
@@ -686,6 +713,7 @@ function MessageRow({ message, grouped }: { message: MessageDto; grouped: boolea
         </div>
       ) : <div className="message-time-hover">{formatTime(message.timestamp)}</div>}
       <div className="message-content">
+        {replyTarget && <div className="message-reply-reference"><Reply size={12} /><strong>{replyTarget.author.displayName}</strong><span>{replyTarget.content || "첨부 파일"}</span></div>}
         {!grouped && (
           <div className="message-meta">
             <strong>{message.author.displayName}</strong>
@@ -694,7 +722,7 @@ function MessageRow({ message, grouped }: { message: MessageDto; grouped: boolea
             {message.editedTimestamp && <span className="edited-label">(수정됨)</span>}
           </div>
         )}
-        {message.content && <div className="message-text">{message.content}</div>}
+        {message.content && <div className="message-text">{renderMessageText(message.content)}</div>}
         {message.images.length > 0 && (
           <div className="message-images">
             {message.images.map((image) => imageHostAllowed(image.url) && (
@@ -716,8 +744,23 @@ function MessageRow({ message, grouped }: { message: MessageDto; grouped: boolea
         )}
         {!message.content && message.images.length === 0 && <div className="message-unsupported"><ImageIcon size={14} /> 표시할 수 없는 첨부 메시지</div>}
       </div>
+      <div className="message-actions">
+        <button type="button" onClick={() => onReply(message)} title="답장" aria-label="메시지에 답장"><Reply size={14} /></button>
+        <button type="button" onClick={() => void copyMessage()} title={copied ? "복사됨" : "메시지 복사"} aria-label="메시지 복사">{copied ? <span>✓</span> : <Copy size={14} />}</button>
+      </div>
     </article>
   );
+}
+
+function renderMessageText(content: string) {
+  const parts = content.split(/(https?:\/\/[^\s]+)/gi);
+  return parts.map((part, index) => {
+    if (!/^https?:\/\//i.test(part)) return part;
+    let url = part;
+    let trailing = "";
+    while (/[.,!?;:)]$/.test(url)) { trailing = url.slice(-1) + trailing; url = url.slice(0, -1); }
+    return <Fragment key={`${index}-${part}`}><a href={url} target="_blank" rel="noopener noreferrer">{url}</a>{trailing}</Fragment>;
+  });
 }
 
 function upsertMessage(messages: MessageDto[], message: MessageDto): MessageDto[] {
