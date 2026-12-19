@@ -3,7 +3,8 @@ import { rateLimit } from "express-rate-limit";
 import { z } from "zod";
 import type { Client } from "discord.js";
 import { WebSocket, WebSocketServer } from "ws";
-import { AppError, botIsReady, fetchMessages, isReadableByBot, isSnowflake, isSupportedChannel, listGuildMembers, listReadableChannels, searchGuildMentions, sendMessage, toGuildSummary, toMemberSummary, toMessageDto } from "./discord";
+import { AppError, botIsReady, fetchMessages, isReadableByBot, isSnowflake, isSupportedChannel, listGuildMembers, listReadableChannels, listVoiceChannels, searchGuildMentions, sendMessage, toGuildSummary, toMemberSummary, toMessageDto } from "./discord";
+import type { VoiceBridge } from "./voice";
 import { clearSessionCookie, createSessionValue, isAuthenticatedCookie, passwordsMatch, sessionCookie } from "./auth";
 import type { RealtimeEvent } from "../shared/types";
 
@@ -15,6 +16,7 @@ interface AppConfig {
 
 const loginSchema = z.object({ password: z.string().min(1).max(256) });
 const sendSchema = z.object({ content: z.string().trim().min(1).max(2000), replyToId: z.string().optional() });
+const voiceJoinSchema = z.object({ guildId: z.string(), channelId: z.string(), outputVolume: z.number().min(0).max(1).default(0.8) });
 
 function cookieIsValid(req: Request, secret: string): boolean {
   return isAuthenticatedCookie(req.headers.cookie, secret);
@@ -58,7 +60,7 @@ function routeSnowflake(value: string | string[], label: string): string {
   return value;
 }
 
-export function createApp(client: Client | null, config: AppConfig) {
+export function createApp(client: Client | null, config: AppConfig, voiceBridge?: VoiceBridge) {
   const app = express();
   app.disable("x-powered-by");
   app.set("trust proxy", 1);
@@ -66,7 +68,7 @@ export function createApp(client: Client | null, config: AppConfig) {
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("X-Frame-Options", "DENY");
     res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
-    res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+    res.setHeader("Permissions-Policy", "camera=(), microphone=(self), geolocation=()");
     res.setHeader(
       "Content-Security-Policy",
       "default-src 'self'; img-src 'self' https://cdn.discordapp.com https://media.discordapp.net; style-src 'self'; script-src 'self'; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'",
@@ -168,6 +170,39 @@ export function createApp(client: Client | null, config: AppConfig) {
     }
   });
 
+  app.get("/api/guilds/:guildId/voice-channels", requireAuth(config.sessionSecret), async (req, res, next) => {
+    try {
+      const guildId = routeSnowflake(req.params.guildId, "서버 ID");
+      if (!botIsReady(client)) throw new AppError(503, "봇이 아직 Discord에 연결되지 않았습니다.");
+      const guild = client.guilds.cache.get(guildId);
+      if (!guild) throw new AppError(404, "서버를 찾을 수 없습니다.");
+      res.json({ channels: await listVoiceChannels(guild) });
+    } catch (error) { next(error); }
+  });
+
+  app.post("/api/voice/join", requireAuth(config.sessionSecret), requireSameOrigin, async (req, res, next) => {
+    try {
+      if (!voiceBridge) throw new AppError(503, "음성 통화 기능을 사용할 수 없습니다.");
+      const parsed = voiceJoinSchema.safeParse(req.body);
+      if (!parsed.success) throw new AppError(400, "음성 채널 정보가 올바르지 않습니다.");
+      assertSnowflake(parsed.data.guildId, "서버 ID");
+      assertSnowflake(parsed.data.channelId, "채널 ID");
+      try {
+        const room = await voiceBridge.join(client, parsed.data.guildId, parsed.data.channelId, parsed.data.outputVolume);
+        res.json({ joined: true, ...room });
+      } catch (error) {
+        throw new AppError(400, error instanceof Error ? error.message : "음성 채널에 연결하지 못했습니다.");
+      }
+    } catch (error) { next(error); }
+  });
+
+  app.post("/api/voice/leave", requireAuth(config.sessionSecret), requireSameOrigin, async (_req, res, next) => {
+    try {
+      await voiceBridge?.leave();
+      res.json({ joined: false });
+    } catch (error) { next(error); }
+  });
+
   app.get("/api/guilds/:guildId/mentions", requireAuth(config.sessionSecret), async (req, res, next) => {
     try {
       const guildId = routeSnowflake(req.params.guildId, "서버 ID");
@@ -237,9 +272,9 @@ export function createApp(client: Client | null, config: AppConfig) {
   return app;
 }
 
-export function attachRealtime(server: import("node:http").Server, client: Client | null, sessionSecret: string) {
+export function attachRealtime(server: import("node:http").Server, client: Client | null, sessionSecret: string, voiceBridge?: VoiceBridge) {
   const sockets = new Set<WebSocket>();
-  const wsServer = new WebSocketServer({ noServer: true, maxPayload: 1024 });
+  const wsServer = new WebSocketServer({ noServer: true, maxPayload: 8192 });
 
   const broadcast = (event: RealtimeEvent) => {
     const data = JSON.stringify(event);
@@ -256,7 +291,7 @@ export function attachRealtime(server: import("node:http").Server, client: Clien
       socket.destroy();
       return;
     }
-    if (pathname !== "/ws") {
+    if (pathname !== "/ws" && pathname !== "/ws/voice") {
       socket.destroy();
       return;
     }
@@ -285,7 +320,12 @@ export function attachRealtime(server: import("node:http").Server, client: Clien
     });
   });
 
-  wsServer.on("connection", (socket) => {
+  wsServer.on("connection", (socket, req) => {
+    const requestUrl = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
+    if (requestUrl.pathname === "/ws/voice") {
+      voiceBridge?.bindSocket(socket, requestUrl.searchParams.get("guildId") ?? "", requestUrl.searchParams.get("channelId") ?? "");
+      return;
+    }
     sockets.add(socket);
     socket.on("close", () => sockets.delete(socket));
     socket.on("error", () => sockets.delete(socket));
