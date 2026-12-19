@@ -263,7 +263,7 @@ function ChatDashboard({ onLogout }: { onLogout: () => void }) {
   const micMutedRef = useRef(micMuted);
   micMutedRef.current = micMuted;
   const voiceSessionRef = useRef<{ socket: WebSocket; stream: MediaStream; context: AudioContext; processor: ScriptProcessorNode; source: MediaStreamAudioSourceNode; silentGain: GainNode } | null>(null);
-  const playbackCursorRef = useRef(0);
+  const playbackCursorsRef = useRef(new Map<string, number>());
   const playbackGainsRef = useRef(new Set<GainNode>());
 
   const currentGuild = useMemo(() => guilds.find((guild) => guild.id === guildId) ?? null, [guilds, guildId]);
@@ -666,6 +666,7 @@ function ChatDashboard({ onLogout }: { onLogout: () => void }) {
         const packet = new Uint8Array(event.data);
         const idLength = packet[0]!;
         const pcmOffset = 1 + idLength;
+        const speakerId = new TextDecoder().decode(packet.subarray(1, pcmOffset));
         const sampleCount = Math.floor((packet.length - pcmOffset) / 4);
         if (!sampleCount) return;
         const buffer = context!.createBuffer(2, sampleCount, 48_000);
@@ -682,9 +683,9 @@ function ChatDashboard({ onLogout }: { onLogout: () => void }) {
         playbackGainsRef.current.add(gain);
         player.onended = () => playbackGainsRef.current.delete(gain);
         player.connect(gain).connect(context!.destination);
-        const startAt = Math.max(context!.currentTime + 0.03, playbackCursorRef.current);
+        const startAt = Math.max(context!.currentTime + 0.03, playbackCursorsRef.current.get(speakerId) ?? 0);
         player.start(startAt);
-        playbackCursorRef.current = startAt + buffer.duration;
+        playbackCursorsRef.current.set(speakerId, startAt + buffer.duration);
       };
       socket.onclose = () => {
         const session = voiceSessionRef.current;
