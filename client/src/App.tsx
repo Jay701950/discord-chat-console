@@ -9,10 +9,13 @@ import {
   LogOut,
   MessageCircle,
   MessageSquare,
+  Mic,
   Send,
   RefreshCw,
   Reply,
   Server,
+  Settings as SettingsIcon,
+  SlidersHorizontal,
   Users,
   ShieldCheck,
   Wifi,
@@ -22,6 +25,28 @@ import {
 import type { ChannelSummary, GuildSummary, MemberSummary, MessageDto, MentionResults, RealtimeEvent } from "../../shared/types";
 
 type AuthState = "checking" | "locked" | "open";
+type ThemeName = "discord" | "glass" | "instagram" | "light";
+interface Preferences {
+  theme: ThemeName;
+  displayName: string;
+  messageSounds: boolean;
+  compactMessages: boolean;
+  focusComposer: boolean;
+  enterToSend: boolean;
+  micSensitivity: number;
+  speakerVolume: number;
+}
+const PREFERENCES_KEY = "discord-console-preferences-v1";
+const DEFAULT_PREFERENCES: Preferences = {
+  theme: "discord", displayName: "", messageSounds: true, compactMessages: false,
+  focusComposer: true, enterToSend: true, micSensitivity: 35, speakerVolume: 80,
+};
+function readPreferences(): Preferences {
+  try {
+    const saved = JSON.parse(localStorage.getItem(PREFERENCES_KEY) ?? "null") as Partial<Preferences> | null;
+    return { ...DEFAULT_PREFERENCES, ...saved };
+  } catch { return DEFAULT_PREFERENCES; }
+}
 
 class ApiError extends Error {
   constructor(message: string, public readonly status: number) {
@@ -52,6 +77,24 @@ function formatTime(value: string): string {
 
 function formatDate(value: string): string {
   return new Intl.DateTimeFormat("ko-KR", { year: "numeric", month: "long", day: "numeric" }).format(new Date(value));
+}
+
+function playNotificationSound(): void {
+  try {
+    const context = new AudioContext();
+    const oscillator = context.createOscillator();
+    const gain = context.createGain();
+    oscillator.type = "sine";
+    oscillator.frequency.setValueAtTime(740, context.currentTime);
+    oscillator.frequency.exponentialRampToValueAtTime(520, context.currentTime + 0.12);
+    gain.gain.setValueAtTime(0.0001, context.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.07, context.currentTime + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.0001, context.currentTime + 0.16);
+    oscillator.connect(gain).connect(context.destination);
+    oscillator.start();
+    oscillator.stop(context.currentTime + 0.17);
+    oscillator.onended = () => void context.close();
+  } catch { /* Audio may be unavailable or blocked before a user gesture. */ }
 }
 
 function imageHostAllowed(value: string): boolean {
@@ -192,7 +235,10 @@ function ChatDashboard({ onLogout }: { onLogout: () => void }) {
   const [showMembers, setShowMembers] = useState(false);
   const [mentionResults, setMentionResults] = useState<MentionResults>({ members: [], roles: [] });
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+  const [mentionIndex, setMentionIndex] = useState(0);
   const [replyTo, setReplyTo] = useState<MessageDto | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [preferences, setPreferences] = useState<Preferences>(readPreferences);
   const [mobileChannelList, setMobileChannelList] = useState(true);
   const [showScrollButton, setShowScrollButton] = useState(false);
   const messageContainerRef = useRef<HTMLDivElement>(null);
@@ -203,11 +249,19 @@ function ChatDashboard({ onLogout }: { onLogout: () => void }) {
   const activeChannelRef = useRef("");
   const activeGuildRef = useRef("");
   const olderLock = useRef(false);
+  const mentionMenuRef = useRef<HTMLDivElement>(null);
+  const preferencesRef = useRef(preferences);
+  preferencesRef.current = preferences;
 
   const currentGuild = useMemo(() => guilds.find((guild) => guild.id === guildId) ?? null, [guilds, guildId]);
   const currentChannel = useMemo(() => channels.find((channel) => channel.id === channelId) ?? null, [channels, channelId]);
   activeChannelRef.current = channelId;
   activeGuildRef.current = guildId;
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = preferences.theme;
+    localStorage.setItem(PREFERENCES_KEY, JSON.stringify(preferences));
+  }, [preferences]);
 
   const loadGuilds = useCallback(async () => {
     setLoadingGuilds(true);
@@ -300,9 +354,34 @@ function ChatDashboard({ onLogout }: { onLogout: () => void }) {
   useEffect(() => {
     setReplyTo(null);
     if (!channelId) return;
+    if (window.matchMedia("(max-width: 560px)").matches || !preferences.focusComposer) return;
     const focus = requestAnimationFrame(() => composerRef.current?.focus());
     return () => cancelAnimationFrame(focus);
-  }, [channelId]);
+  }, [channelId, preferences.focusComposer]);
+
+  useEffect(() => {
+    const onGlobalKey = (event: globalThis.KeyboardEvent) => {
+      if (!channelId || !canSend || settingsOpen || event.defaultPrevented || event.key.length !== 1 || event.ctrlKey || event.metaKey || event.altKey) return;
+      const target = event.target;
+      if (target instanceof HTMLElement && (target.isContentEditable || target.closest("input, textarea, select, [role='dialog']"))) return;
+      event.preventDefault();
+      const typed = event.key;
+      setDraft((previous) => {
+        const next = `${previous}${typed}`.slice(0, 2000);
+        const match = next.match(/(?:^|\s)@([^\s@]*)$/);
+        setMentionQuery(match ? match[1]! : null);
+        return next;
+      });
+      requestAnimationFrame(() => composerRef.current?.focus());
+    };
+    document.addEventListener("keydown", onGlobalKey);
+    return () => document.removeEventListener("keydown", onGlobalKey);
+  }, [channelId, canSend, settingsOpen]);
+
+  useEffect(() => { setMentionIndex(0); }, [mentionQuery, mentionResults]);
+  useEffect(() => {
+    mentionMenuRef.current?.querySelector<HTMLElement>("[aria-selected='true']")?.scrollIntoView({ block: "nearest" });
+  }, [mentionIndex]);
 
   useEffect(() => {
     let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
@@ -336,6 +415,9 @@ function ChatDashboard({ onLogout }: { onLogout: () => void }) {
         if (update.type === "member.delete") {
           if (update.guildId === activeGuildRef.current) setMembers((previous) => previous.filter((member) => member.id !== update.memberId));
           return;
+        }
+        if (update.type === "message.create" && update.message.channelId !== activeChannelRef.current && preferencesRef.current.messageSounds) {
+          playNotificationSound();
         }
         if (update.message.channelId !== activeChannelRef.current) return;
         setMessages((previous) => upsertMessage(previous, update.message));
@@ -435,10 +517,26 @@ function ChatDashboard({ onLogout }: { onLogout: () => void }) {
 
   const onComposerKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (mentionQuery !== null && event.key === "Escape") { setMentionQuery(null); return; }
+    const optionCount = mentionResults.members.length + mentionResults.roles.length;
+    if (mentionQuery !== null && optionCount > 0 && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+      event.preventDefault();
+      setMentionIndex((current) => (current + (event.key === "ArrowDown" ? 1 : optionCount - 1)) % optionCount);
+      return;
+    }
+    if (mentionQuery !== null && optionCount > 0 && event.key === "Enter" && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      const member = mentionResults.members[mentionIndex];
+      if (member) insertMention("member", member.id, member.displayName);
+      else {
+        const role = mentionResults.roles[mentionIndex - mentionResults.members.length];
+        if (role) insertMention("role", role.id, role.name);
+      }
+      return;
+    }
     if (replyTo && event.key === "Escape") { setReplyTo(null); return; }
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-      event.preventDefault();
-      void send();
+      if (preferences.enterToSend) { event.preventDefault(); void send(); }
+      else if (event.ctrlKey) { event.preventDefault(); void send(); }
     }
   };
 
@@ -506,6 +604,7 @@ function ChatDashboard({ onLogout }: { onLogout: () => void }) {
           <div className={`connection-pill ${botOnline ? "online" : "offline"}`} title={botOnline ? "봇 연결됨" : "봇 연결 끊김"}>
             {botOnline ? <Wifi size={15} /> : <WifiOff size={15} />}
           </div>
+          <button className="rail-settings" onClick={() => setSettingsOpen(true)} title="설정" aria-label="설정"><SettingsIcon size={17} /></button>
           <button className="rail-logout" onClick={logout} title="로그아웃" aria-label="로그아웃"><LogOut size={17} /></button>
         </div>
       </aside>
@@ -552,7 +651,7 @@ function ChatDashboard({ onLogout }: { onLogout: () => void }) {
         </div>
         <div className="sidebar-user">
           <div className="user-avatar"><ShieldCheck size={16} /></div>
-          <div className="user-meta"><strong>웹 관리자</strong><span>공유 비밀번호 접속</span></div>
+          <div className="user-meta"><strong>{preferences.displayName || "웹 관리자"}</strong><span>공유 비밀번호 접속</span></div>
           <button className="user-logout" onClick={logout} aria-label="로그아웃" title="로그아웃"><LogOut size={16} /></button>
         </div>
       </aside>
@@ -570,6 +669,7 @@ function ChatDashboard({ onLogout }: { onLogout: () => void }) {
             <span>{botOnline ? "실시간 연결" : "다시 연결 중"}</span>
           </div>
           <button className={`members-toggle ${showMembers ? "active" : ""}`} onClick={() => setShowMembers((value) => !value)} title="서버 멤버" aria-label="서버 멤버 목록"><Users size={17} /></button>
+          <button className="members-toggle" onClick={() => setSettingsOpen(true)} title="설정" aria-label="설정"><SettingsIcon size={17} /></button>
         </header>
 
         <div
@@ -607,7 +707,7 @@ function ChatDashboard({ onLogout }: { onLogout: () => void }) {
             const grouped = Boolean(previous && previous.author.id === message.author.id && new Date(message.timestamp).getTime() - new Date(previous.timestamp).getTime() < 5 * 60 * 1000);
             const startsNewDay = !previous || new Date(previous.timestamp).toDateString() !== new Date(message.timestamp).toDateString();
             const replyTarget = message.replyToId ? messages.find((candidate) => candidate.id === message.replyToId) ?? null : null;
-            return <Fragment key={message.id}>{startsNewDay && <div className="message-date-divider day-divider"><span>{formatDate(message.timestamp)}</span></div>}<MessageRow message={message} grouped={grouped} replyTarget={replyTarget} onReply={setReplyTo} /></Fragment>;
+            return <Fragment key={message.id}>{startsNewDay && <div className="message-date-divider day-divider"><span>{formatDate(message.timestamp)}</span></div>}<MessageRow message={message} grouped={grouped} replyTarget={replyTarget} onReply={setReplyTo} compact={preferences.compactMessages} /></Fragment>;
           })}
           {currentChannel && !loadingMessages && messages.length === 0 && !dashboardError && (
             <div className="empty-messages">
@@ -652,15 +752,15 @@ function ChatDashboard({ onLogout }: { onLogout: () => void }) {
                 disabled={sending}
               />
               {mentionQuery !== null && (mentionResults.members.length > 0 || mentionResults.roles.length > 0) && (
-                <div className="mention-menu" role="listbox" aria-label="멘션 대상">
-                  {mentionResults.members.map((member) => (
-                    <button key={`member-${member.id}`} type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => insertMention("member", member.id, member.displayName)}>
+                <div ref={mentionMenuRef} className="mention-menu" role="listbox" aria-label="멘션 대상">
+                  {mentionResults.members.map((member, index) => (
+                    <button key={`member-${member.id}`} type="button" role="option" aria-selected={mentionIndex === index} onMouseDown={(event) => event.preventDefault()} onClick={() => insertMention("member", member.id, member.displayName)}>
                       {member.avatarUrl ? <img src={member.avatarUrl} alt="" /> : <span className="mention-avatar-fallback">{member.displayName.slice(0, 1)}</span>}
                       <span>{member.displayName}<small>@{member.name}</small></span><i className={`status-dot ${member.status === "offline" ? "offline" : "online"}`} />
                     </button>
                   ))}
-                  {mentionResults.roles.map((role) => (
-                    <button key={`role-${role.id}`} type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => insertMention("role", role.id, role.name)}>
+                  {mentionResults.roles.map((role, index) => (
+                    <button key={`role-${role.id}`} type="button" role="option" aria-selected={mentionIndex === mentionResults.members.length + index} onMouseDown={(event) => event.preventDefault()} onClick={() => insertMention("role", role.id, role.name)}>
                       <span className="mention-role-icon" style={{ color: role.color ? `#${role.color.toString(16).padStart(6, "0")}` : undefined }}>@</span>
                       <span>{role.name}<small>역할 멘션</small></span>
                     </button>
@@ -673,7 +773,7 @@ function ChatDashboard({ onLogout }: { onLogout: () => void }) {
                   {sending ? <span className="button-spinner" /> : <Send size={16} />}
                 </button>
               </div>
-              <div className="composer-hint">Enter로 전송 · Shift + Enter로 줄 바꿈</div>
+              <div className="composer-hint">{preferences.enterToSend ? "Enter로 전송 · Shift + Enter로 줄 바꿈" : "Ctrl + Enter로 전송 · Enter로 줄 바꿈"}</div>
             </form>
             </>
           )}
@@ -692,11 +792,50 @@ function ChatDashboard({ onLogout }: { onLogout: () => void }) {
           {!members.length && <div className="members-empty">멤버 정보를 불러오지 못했어요. Developer Portal의 Server Members와 Presence Intent 설정을 확인해 주세요.</div>}
         </aside>
       )}
+      {settingsOpen && <SettingsDialog preferences={preferences} onChange={(next) => setPreferences((current) => ({ ...current, ...next }))} onClose={() => setSettingsOpen(false)} />}
     </main>
   );
 }
 
-function MessageRow({ message, grouped, replyTarget, onReply }: { message: MessageDto; grouped: boolean; replyTarget: MessageDto | null; onReply: (message: MessageDto) => void }) {
+function SettingsDialog({ preferences, onChange, onClose }: { preferences: Preferences; onChange: (value: Partial<Preferences>) => void; onClose: () => void }) {
+  useEffect(() => {
+    const onKey = (event: globalThis.KeyboardEvent) => { if (event.key === "Escape") onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  const themes: { id: ThemeName; label: string; caption: string }[] = [
+    { id: "discord", label: "일반", caption: "Discord 다크" },
+    { id: "glass", label: "Liquid Glass", caption: "반투명 유리" },
+    { id: "instagram", label: "인스타그램", caption: "보라·분홍 그라데이션" },
+    { id: "light", label: "라이트", caption: "밝은 화면" },
+  ];
+  return (
+    <div className="settings-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+      <section className="settings-dialog" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+        <header className="settings-heading"><div><span className="settings-kicker">WORKSPACE</span><h2 id="settings-title"><SlidersHorizontal size={19} /> 설정</h2></div><button onClick={onClose} aria-label="설정 닫기"><X size={18} /></button></header>
+        <div className="settings-content">
+          <section className="settings-section"><h3>테마</h3><p>이 브라우저에만 저장됩니다.</p><div className="theme-grid">
+            {themes.map((theme) => <button key={theme.id} className={`theme-choice theme-${theme.id} ${preferences.theme === theme.id ? "selected" : ""}`} onClick={() => onChange({ theme: theme.id })} aria-pressed={preferences.theme === theme.id}><span className="theme-preview"><i /><i /><i /></span><strong>{theme.label}</strong><small>{theme.caption}</small></button>)}
+          </div></section>
+          <section className="settings-section"><h3>프로필</h3><label className="setting-field"><span>화면 표시 이름</span><input maxLength={24} value={preferences.displayName} onChange={(event) => onChange({ displayName: event.target.value })} placeholder="웹 관리자" /><small>사이드바에 표시됩니다. Discord 봇 계정 이름은 바뀌지 않습니다.</small></label></section>
+          <section className="settings-section"><h3>채팅</h3>
+            <SettingToggle title="새 메시지 소리" description="현재 채널 밖에서 새 메시지가 올 때 알림음을 재생합니다." checked={preferences.messageSounds} onChange={(value) => onChange({ messageSounds: value })} />
+            <SettingToggle title="촘촘한 메시지 보기" description="메시지 사이의 간격을 줄입니다." checked={preferences.compactMessages} onChange={(value) => onChange({ compactMessages: value })} />
+            <SettingToggle title="채널 선택 후 입력창 포커스" description="데스크톱에서 채널을 열면 바로 입력할 수 있습니다." checked={preferences.focusComposer} onChange={(value) => onChange({ focusComposer: value })} />
+            <SettingToggle title="Enter로 전송" description="끄면 Enter는 줄 바꿈, Ctrl + Enter는 전송입니다." checked={preferences.enterToSend} onChange={(value) => onChange({ enterToSend: value })} />
+          </section>
+          <section className="settings-section settings-tip"><Mic size={17} /><span>음성 통화, 마이크 감도와 출력 음량 설정은 Discord 음성 채널 연결 기능과 함께 제공되어야 합니다.</span></section>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function SettingToggle({ title, description, checked, onChange }: { title: string; description: string; checked: boolean; onChange: (value: boolean) => void }) {
+  return <label className="setting-toggle"><span><strong>{title}</strong><small>{description}</small></span><input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} /><i aria-hidden="true" /></label>;
+}
+
+function MessageRow({ message, grouped, replyTarget, onReply, compact = false }: { message: MessageDto; grouped: boolean; replyTarget: MessageDto | null; onReply: (message: MessageDto) => void; compact?: boolean }) {
   const [copied, setCopied] = useState(false);
   const copyMessage = async () => {
     try {
@@ -706,7 +845,7 @@ function MessageRow({ message, grouped, replyTarget, onReply }: { message: Messa
     } catch { /* Clipboard access may be unavailable on non-secure origins. */ }
   };
   return (
-    <article className={`message-row ${grouped ? "grouped" : ""}`}>
+    <article className={`message-row ${grouped ? "grouped" : ""} ${compact ? "compact" : ""}`}>
       {!grouped ? (
         <div className="message-avatar-wrap">
           {message.author.avatarUrl ? <img className="message-avatar" src={message.author.avatarUrl} alt="" /> : <div className={`message-avatar fallback ${message.author.isBot ? "bot" : ""}`}>{message.author.displayName.slice(0, 1).toUpperCase()}</div>}
