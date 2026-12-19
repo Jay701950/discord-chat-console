@@ -47,6 +47,8 @@
    - View Channels
    - Read Message History
    - Send Messages
+   - Connect
+   - Speak
 5. 생성된 초대 URL을 열어 봇을 서버에 추가합니다. 서버 채널별 권한 덮어쓰기도 확인하세요. 관리자 권한은 필요하지 않습니다.
 6. 로컬에서 앱을 실행해 로그인하고, 왼쪽 서버 목록과 읽기 가능한 텍스트·공지 채널이 나타나는지 확인합니다.
 
@@ -75,14 +77,15 @@ Render 무료 웹 서비스는 수신 요청이 15분간 없으면 잠들 수 �
 - `GET /api/ready`: 로그인 없이 확인하는 readiness 상태. 봇이 Discord에 연결되면 HTTP 200 (`ready: true`), 연결되지 않았으면 HTTP 503 (`ready: false`)을 반환합니다.
 - `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`: 공유 비밀번호와 보안 세션
 - `GET /api/guilds`, `GET /api/guilds/:guildId/channels`: 봇이 속한 서버와 읽을 수 있는 채널
+- `GET /api/guilds/:guildId/voice-channels`, `POST /api/voice/join`, `POST /api/voice/leave`: 음성 채널과 브라우저 음성 연결
 - `GET /api/guilds/:guildId/members`, `GET /api/guilds/:guildId/mentions?q=...`: 온라인 멤버 목록과 멘션 추천
 - `GET /api/guilds/:guildId/channels/:channelId/messages?before=<messageId>`: 최근 50개 또는 이전 메시지 50개
 - `POST /api/guilds/:guildId/channels/:channelId/messages`: 텍스트 전송 (최대 2,000자)
 - `/ws`: 로그인 쿠키와 요청 Origin을 확인하는 실시간 채널 업데이트 연결
 
-채팅 입력창에 포커스가 없어도 텍스트 키를 누르면 현재 채널 입력란으로 이어집니다. `@` 멘션 추천은 위·아래 화살표로 이동하고 Enter로 선택할 수 있습니다. 설정은 브라우저에 저장되며 일반 다크, Liquid Glass, 인스타그램, 라이트 테마와 알림음·촘촘한 메시지·Enter 전송 방식을 고를 수 있습니다.
+채팅 입력창에 포커스가 없어도 텍스트 키를 누르면 현재 채널 입력란으로 이어집니다. `@` 멘션 추천은 위·아래 화살표로 이동하고 Enter로 선택할 수 있습니다. 설정은 브라우저에 저장되며 일반 다크, Liquid Glass, 인스타그램, 라이트 테마와 알림음·촘촘한 메시지·Enter 전송 방식을 고를 수 있습니다. 음성 채널은 브라우저 마이크 권한이 필요하며 앱은 브라우저 음성을 Discord의 봇 계정으로 전달하고 Discord 사용자 음성을 브라우저에서 재생합니다. 통화 음성은 보관하지 않습니다. 현재 음성 브리지는 한 번에 한 음성 채널에 연결합니다.
 
-메시지 작성·수정·삭제 이벤트는 현재 선택된 채널에만 화면에 반영됩니다. 기록은 Discord에서 읽어오고 앱 데이터베이스에는 보관하지 않습니다. 일반 텍스트와 공지 채널, 이미지 첨부 미리보기, 실제 Discord 답장, 링크 클릭, 메시지 복사와 날짜 구분을 지원합니다. 파일 업로드, 음성 통화 브리지, 포럼/스레드 채널, 개인별 Discord 로그인은 포함하지 않습니다. 다른 봇의 버튼과 투표 응답은 Discord의 사용자 계정에서 발생하는 상호작용이라 봇 토큰으로 대신 클릭하거나 투표할 수 없습니다.
+메시지 작성·수정·삭제 이벤트는 현재 선택된 채널에만 화면에 반영됩니다. 기록은 Discord에서 읽어오고 앱 데이터베이스에는 보관하지 않습니다. 일반 텍스트와 공지 채널, 이미지 첨부 미리보기, 실제 Discord 답장, 링크 클릭, 메시지 복사와 날짜 구분을 지원합니다. 브라우저에서 마이크 권한을 허용하면 봇이 음성 채널에 참가해 브라우저 마이크를 전달하고 Discord 참가자의 음성을 재생합니다. 음성 설정의 입력 감도는 작은 소리를 걸러내고, 수신 음량은 들리는 소리를 조절합니다. 표시 이름은 이 사이트의 통화 패널에만 적용되며 Discord에서는 봇 계정 이름이 표시됩니다. 파일 업로드, 포럼/스레드 채널, 개인별 Discord 로그인은 포함하지 않습니다. 다른 봇의 버튼과 투표 응답은 Discord의 사용자 계정에서 발생하는 상호작용이라 봇 토큰으로 대신 클릭하거나 투표할 수 없습니다.
 
 ## 확인 방법
 
