@@ -249,3 +249,96 @@ button { color: inherit; }
   .login-card { padding: 34px 25px 29px; }
 }
 
+/* Personal appearance and chat preferences */
+.rail-settings { display: grid; width: 35px; height: 35px; place-items: center; border: 0; border-radius: 11px; color: #a7abb3; background: #2b2d31; cursor: pointer; }
+.rail-settings:hover { color: #fff; background: #464950; }
+.message-row.compact { padding-top: 4px; padding-bottom: 4px; }
+.mention-menu button[aria-selected="true"] { color: #fff; background: #41444c; }
+.settings-backdrop { position: fixed; z-index: 20; inset: 0; display: grid; place-items: center; padding: 20px; background: rgba(5,6,10,.64); backdrop-filter: blur(8px); }
+.settings-dialog { display: flex; width: min(620px, 100%); max-height: min(780px, 92dvh); flex-direction: column; overflow: hidden; border: 1px solid var(--line); border-radius: 18px; color: #e9eaf0; background: var(--bg-sidebar); box-shadow: 0 28px 90px rgba(0,0,0,.46); }
+.settings-heading { display: flex; min-height: 72px; align-items: center; justify-content: space-between; padding: 15px 20px; border-bottom: 1px solid var(--line); }
+.settings-kicker { color: var(--accent-light); font-size: 9px; font-weight: 800; letter-spacing: .16em; }
+.settings-heading h2 { display: flex; align-items: center; gap: 8px; margin: 4px 0 0; color: #f3f4f6; font-size: 18px; }
+.settings-heading h2 svg { color: var(--accent-light); }
+.settings-heading > button { display: grid; width: 34px; height: 34px; place-items: center; border: 0; border-radius: 8px; color: #a6abb5; background: transparent; cursor: pointer; }
+.settings-heading > button:hover { color: #fff; background: rgba(255,255,255,.08); }
+.settings-content { overflow: auto; padding: 6px 20px 22px; }
+.settings-section { padding: 17px 0; border-bottom: 1px solid var(--line); }
+.settings-section h3 { margin: 0; color: #f0f1f4; font-size: 13px; }
+.settings-section > p { margin: 4px 0 12px; color: var(--muted); font-size: 10px; }
+.theme-grid { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 10px; margin-top: 12px; }
+.theme-choice { display: flex; min-width: 0; flex-direction: column; gap: 5px; padding: 8px; border: 1px solid var(--line); border-radius: 10px; color: #e6e7ec; background: rgba(255,255,255,.025); text-align: left; cursor: pointer; }
+.theme-choice.selected { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent), transparent 78%); }
+.theme-choice strong { overflow: hidden; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.theme-choice small { overflow: hidden; color: var(--muted); font-size: 8px; text-overflow: ellipsis; white-space: nowrap; }
+.theme-preview { display: flex; height: 50px; gap: 4px; overflow: hidden; padding: 5px; border-radius: 6px; background: #24252b; }
+.theme-preview i { display: block; height: 100%; border-radius: 3px; background: #373941; }
+.theme-preview i:first-child { width: 20%; background: #5865f2; }
+.theme-preview i:nth-child(2) { width: 30%; }
+.theme-preview i:last-child { flex: 1; background: #313338; }
+.theme-glass .theme-preview { background: linear-gradient(140deg,#44547c,#30323c); }
+.theme-glass .theme-preview i { background: #ffffff30; backdrop-filter: blur(6px); }
+.theme-instagram .theme-preview i:first-child { background: linear-gradient(135deg,#fdc468,#df4996 55%,#8155d9); }
+.theme-light .theme-preview { background: #f2f3f7; }
+.theme-light .theme-preview i { background: #dfe2eb; }
+.theme-light .theme-preview i:last-child { background: #fff; }
+.setting-field { display: flex; flex-direction: column; gap: 7px; margin-top: 13px; color: #d8dbe2; font-size: 11px; }
+.setting-field input { height: 38px; padding: 0 10px; border: 1px solid var(--line); border-radius: 7px; outline: 0; color: inherit; background: var(--bg-input); }
+.setting-field input:focus { border-color: var(--accent); }
+.setting-field small { color: var(--muted); font-size: 9px; }
+.setting-toggle { display: flex; min-height: 55px; align-items: center; justify-content: space-between; gap: 14px; border-bottom: 1px solid color-mix(in srgb, var(--line), transparent 45%); cursor: pointer; }
+.setting-toggle:last-child { border-bottom: 0; }
+.setting-toggle > span { display: flex; flex-direction: column; gap: 4px; }
+.setting-toggle strong { color: #dfe1e7; font-size: 11px; font-weight: 600; }
+.setting-toggle small { color: var(--muted); font-size: 9px; }
+.setting-toggle input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.setting-toggle i { position: relative; width: 36px; height: 21px; flex: 0 0 36px; border-radius: 20px; background: #555a64; transition: background .18s; }
+.setting-toggle i::after { position: absolute; top: 3px; left: 3px; width: 15px; height: 15px; border-radius: 50%; background: white; content: ""; transition: transform .18s; }
+.setting-toggle input:checked + i { background: var(--accent); }
+.setting-toggle input:checked + i::after { transform: translateX(15px); }
+.setting-tip { display: flex; align-items: flex-start; gap: 10px; color: var(--muted); font-size: 10px; line-height: 1.6; }
+.setting-tip svg { flex: 0 0 auto; color: var(--accent-light); }
+
+html[data-theme="glass"] { --bg-app: #343843; --bg-rail: #171c27b8; --bg-sidebar: #252b38c9; --bg-input: #11162088; --bg-elevated: #242a36bd; --line: #ffffff20; --accent: #83aaff; --accent-light: #b5ceff; }
+html[data-theme="glass"] .chat-app { background: radial-gradient(ellipse at 55% 0%,#60729955,transparent 55%), var(--bg-app); }
+html[data-theme="glass"] .channel-sidebar, html[data-theme="glass"] .members-panel, html[data-theme="glass"] .settings-dialog { backdrop-filter: blur(22px) saturate(140%); }
+html[data-theme="glass"] .composer { border-color: #ffffff22; backdrop-filter: blur(16px); }
+html[data-theme="instagram"] { --bg-app: #1b1724; --bg-rail: #130f1c; --bg-sidebar: #211a2b; --bg-input: #30253a; --bg-elevated: #251c31; --line: #ffffff14; --accent: #d8499b; --accent-light: #f49bc9; }
+html[data-theme="instagram"] .brand-mark, html[data-theme="instagram"] .server-button.active, html[data-theme="instagram"] .send-button.ready { background: linear-gradient(135deg,#f7b847,#e6478c 52%,#7656d7); }
+html[data-theme="instagram"] .chat-app { background: radial-gradient(ellipse at 85% 0%,#792b6a25,transparent 46%), var(--bg-app); }
+html[data-theme="light"] { color-scheme: light; --bg-app: #f5f6fa; --bg-rail: #e5e8f0; --bg-sidebar: #eef0f5; --bg-input: #fff; --bg-elevated: #fff; --line: #20253718; --muted: #747b89; --muted-dark: #8c93a0; --accent: #5865e8; --accent-light: #5865e8; }
+html[data-theme="light"] .chat-app, html[data-theme="light"] .chat-main { color: #303542; }
+html[data-theme="light"] .server-heading, html[data-theme="light"] .header-title strong, html[data-theme="light"] .channel-welcome h2, html[data-theme="light"] .message-meta strong, html[data-theme="light"] .settings-heading h2, html[data-theme="light"] .settings-section h3 { color: #303542; }
+html[data-theme="light"] .header-title span, html[data-theme="light"] .header-status, html[data-theme="light"] .message-text, html[data-theme="light"] .channel-welcome p, html[data-theme="light"] .composer textarea { color: #4c5361; }
+html[data-theme="light"] .channel-button { color: #626978; }
+html[data-theme="light"] .channel-button:hover, html[data-theme="light"] .channel-button.selected { color: #303542; background: #dce0eb; }
+html[data-theme="light"] .members-panel, html[data-theme="light"] .mention-menu, html[data-theme="light"] .message-actions { color: #303542; background: #fff; }
+html[data-theme="light"] .mention-menu button { color: #3e4552; }
+html[data-theme="light"] .mention-menu button:hover, html[data-theme="light"] .mention-menu button[aria-selected="true"] { background: #eef0f5; }
+html[data-theme="light"] .message-row:hover { background: #252c3a08; }
+html[data-theme="light"] .settings-dialog { color: #303542; background: #fff; }
+html[data-theme="light"] .settings-heading h2, html[data-theme="light"] .settings-section h3, html[data-theme="light"] .setting-toggle strong, html[data-theme="light"] .setting-field { color: #303542; }
+html[data-theme="light"] .theme-choice { color: #303542; background: #fafbfc; }
+html[data-theme="light"] .setting-field input { color: #303542; }
+
+@media (max-width: 560px) {
+  html, body, #root { height: 100%; height: 100dvh; }
+  .channel-sidebar, .chat-main { min-width: 0; }
+  .chat-app:has(.chat-main.mobile-visible) .server-rail { display: none; }
+  .chat-app:has(.chat-main.mobile-visible) .chat-main { width: 100%; flex-basis: 100%; }
+  .channel-sidebar.mobile-visible { width: calc(100% - 59px); flex-basis: calc(100% - 59px); }
+  .chat-header { padding-top: env(safe-area-inset-top, 0px); }
+  .chat-main.mobile-visible .chat-header { height: 58px; flex-basis: 58px; }
+  .composer-wrap { padding-bottom: max(10px, env(safe-area-inset-bottom, 0px)); }
+  .composer textarea { min-height: 40px; max-height: 120px; font-size: 16px; }
+  .composer { min-height: 52px; align-items: center; }
+  .composer-left { display: none; }
+  .message-list { padding-bottom: 12px; }
+  .message-row { padding-top: 10px; padding-bottom: 10px; }
+  .message-actions { opacity: 1; pointer-events: auto; }
+  .settings-backdrop { align-items: end; padding: 0; }
+  .settings-dialog { width: 100%; max-height: 94dvh; border-radius: 18px 18px 0 0; padding-bottom: env(safe-area-inset-bottom, 0px); }
+  .settings-content { padding-right: 16px; padding-left: 16px; }
+  .theme-grid { grid-template-columns: repeat(2, minmax(0,1fr)); }
+}
+
