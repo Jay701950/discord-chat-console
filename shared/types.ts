@@ -35,6 +35,14 @@ export interface ChannelSummary {
   canSend: boolean;
 }
 
+export interface VoiceChannelSummary {
+  id: string;
+  name: string;
+  parentId: string | null;
+  parentName: string | null;
+  memberCount: number;
+}
+
 export interface ImageAttachment {
   id: string;
   url: string;
