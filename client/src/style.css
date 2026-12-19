@@ -143,6 +143,11 @@ button { color: inherit; }
 .message-row { position: relative; display: flex; gap: 15px; padding: 9px 22px 8px; transition: background .8s; }
 .message-row:hover { background: rgba(0,0,0,.035); }
 .message-row.grouped { padding-top: 2px; padding-bottom: 2px; }
+.message-date-divider.day-divider { margin: 13px 22px 5px; }
+.message-actions { position: absolute; top: -12px; right: 19px; z-index: 2; display: flex; gap: 3px; padding: 3px; border: 1px solid rgba(255,255,255,.08); border-radius: 7px; background: #2b2d31; box-shadow: 0 3px 10px rgba(0,0,0,.25); opacity: 0; pointer-events: none; transition: opacity .12s; }
+.message-row:hover .message-actions, .message-row:focus-within .message-actions { opacity: 1; pointer-events: auto; }
+.message-actions button { display: grid; width: 25px; height: 24px; place-items: center; border: 0; border-radius: 5px; color: #b7bbc4; background: transparent; cursor: pointer; }
+.message-actions button:hover { color: #fff; background: #42444c; }
 .message-avatar-wrap { width: 38px; flex: 0 0 38px; padding-top: 1px; }
 .message-avatar { display: grid; width: 38px; height: 38px; place-items: center; border-radius: 50%; object-fit: cover; }
 .message-avatar.fallback { color: #e6e8ec; background: #777f91; font-size: 15px; font-weight: 700; }
@@ -156,6 +161,12 @@ button { color: inherit; }
 .message-time-hover { width: 38px; flex: 0 0 38px; padding-top: 3px; color: #727984; text-align: center; font-size: 8px; opacity: 0; }
 .message-row.grouped:hover .message-time-hover { opacity: 1; }
 .message-text { color: #d9dbe0; font-size: 13px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.message-text a { color: #00a8fc; text-decoration: none; }
+.message-text a:hover { text-decoration: underline; }
+.message-reply-reference { display: flex; max-width: 100%; align-items: center; gap: 6px; margin: -4px 0 4px; color: #9298a2; font-size: 10px; }
+.message-reply-reference svg { flex: 0 0 auto; }
+.message-reply-reference strong { color: #c9ccd2; }
+.message-reply-reference span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .message-images { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 7px; }
 .message-images a { display: block; max-width: min(460px, 100%); max-height: 420px; overflow: hidden; border: 1px solid rgba(255,255,255,.1); border-radius: 8px; background: #232428; }
 .message-images img { display: block; max-width: 100%; max-height: 420px; object-fit: contain; }
@@ -179,6 +190,11 @@ button { color: inherit; }
 .scroll-bottom { position: absolute; right: 22px; bottom: 116px; z-index: 2; display: flex; align-items: center; gap: 6px; padding: 8px 11px; border: 1px solid rgba(255,255,255,.1); border-radius: 20px; color: #dfe1ff; background: #424ba9; box-shadow: 0 5px 18px rgba(0,0,0,.25); font-size: 10px; cursor: pointer; }
 
 .composer-wrap { padding: 0 20px 13px; }
+.reply-compose-preview { display: flex; min-height: 35px; align-items: center; gap: 7px; margin-bottom: 5px; padding: 5px 10px; border-left: 2px solid #5865f2; border-radius: 4px; color: #aeb3bd; background: #292b30; font-size: 10px; }
+.reply-compose-preview strong { color: #e0e2e6; }
+.reply-compose-preview small { overflow: hidden; flex: 1; color: #858b95; text-overflow: ellipsis; white-space: nowrap; }
+.reply-compose-preview button { display: grid; width: 24px; height: 24px; flex: 0 0 24px; place-items: center; border: 0; border-radius: 5px; color: #a8adb7; background: transparent; cursor: pointer; }
+.reply-compose-preview button:hover { color: #fff; background: #3a3c43; }
 .composer { position: relative; display: flex; min-height: 48px; align-items: flex-end; gap: 10px; padding: 7px 9px 7px 10px; border: 1px solid rgba(255,255,255,.035); border-radius: 10px; background: var(--bg-input); }
 .mention-menu { position: absolute; z-index: 5; left: 9px; bottom: calc(100% + 8px); width: min(350px, calc(100vw - 110px)); max-height: 300px; overflow: auto; padding: 6px; border: 1px solid rgba(255,255,255,.08); border-radius: 9px; background: #232428; box-shadow: 0 12px 30px rgba(0,0,0,.38); }
 .mention-menu button { display: flex; width: 100%; min-height: 42px; align-items: center; gap: 9px; padding: 6px 8px; border: 0; border-radius: 6px; color: #e5e6e9; background: transparent; text-align: left; font-size: 11px; cursor: pointer; }
